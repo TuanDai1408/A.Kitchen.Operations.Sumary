@@ -475,11 +475,13 @@
       </select>
       <div class="fld-hint" id="pfNHint"></div>
     </div>
-    <div class="fld">
+    <div class="fld ms" id="pfMsWrap">
       <label>Site</label>
-      <select id="pfSite" style="min-width:220px">
-        <option value="">Tất cả site (cộng dồn)</option>
-      </select>
+      <button class="sel" id="pfMsBtn" type="button" style="min-width:220px"><span id="pfMsLabel">Toàn hệ thống A.Kitchen</span><span style="color:#AAA">▾</span></button>
+      <div class="ms-pop" id="pfMsPop">
+        <button class="ms-all" id="pfMsAll" type="button">Chọn tất cả</button>
+        <div id="pfMsList"></div>
+      </div>
     </div>
     <div class="fld-btns">
       <button class="btn btn-fill" id="pfBtnRefresh" type="button">⟳ Tải lại</button>

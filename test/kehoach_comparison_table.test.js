@@ -163,3 +163,29 @@ test('Ke Hoach Comparison Table - Revenue values formatted in billion VND (tỷ 
   assert.strictEqual(fmtTy(0), '0,00 tỷ', '0 must format to 0,00 tỷ');
   assert.strictEqual(fmtTy(null), '—', 'null must format to dash');
 });
+
+test('Ke Hoach Site Multi-Select Checkbox - Markup, parity, and business logic', () => {
+  const idxRoot = fs.readFileSync('index.html', 'utf8');
+  const idxPub = fs.readFileSync('public/index.html', 'utf8');
+  const sRoot = fs.readFileSync('script.js', 'utf8');
+  const sPub = fs.readFileSync('public/script.js', 'utf8');
+
+  [idxRoot, idxPub].forEach((html, i) => {
+    const file = i === 0 ? 'index.html' : 'public/index.html';
+    assert.ok(html.includes('id="pfMsWrap"'), `${file} must contain #pfMsWrap`);
+    assert.ok(html.includes('id="pfMsBtn"'), `${file} must contain #pfMsBtn`);
+    assert.ok(html.includes('id="pfMsPop"'), `${file} must contain #pfMsPop`);
+    assert.ok(html.includes('id="pfMsAll"'), `${file} must contain #pfMsAll`);
+    assert.ok(html.includes('id="pfMsList"'), `${file} must contain #pfMsList`);
+    assert.strictEqual(html.includes('id="pfSite"'), false, `${file} must replace old #pfSite select`);
+  });
+
+  [sRoot, sPub].forEach((s, i) => {
+    const file = i === 0 ? 'script.js' : 'public/script.js';
+    ['kh_realSites', 'kh_isAllSites', 'kh_selSites', 'updatePfMsLabel'].forEach(fn => {
+      assert.ok(s.includes(`function ${fn}`), `${file} must define ${fn}`);
+    });
+    assert.ok(s.includes('var isAllSites = kh_isAllSites(sites);'), `${file} must use kh_isAllSites(sites) in agg functions`);
+    assert.ok(s.includes('var singleSite = (!kh_isAllSites(sites) && sites.length === 1) ? sites[0] : \'\';'), `${file} must show duAnInfo only when exactly 1 site is selected`);
+  });
+});

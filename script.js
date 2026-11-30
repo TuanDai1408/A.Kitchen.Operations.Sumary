@@ -645,7 +645,7 @@ var KH_RAW = null;              // payload gốc (theo tháng) từ getKeHoachDa
 var KH = null;                  // payload đã bucket theo gran (month/quarter/year)
 var KH_LOADING = false;
 var KH_INIT = false;            // đã nạp dropdown site lần đầu chưa
-var PF = { gran:'month', nPeriods:24, site:'', year:new Date().getFullYear(), scope:'all' };   // site='' nghĩa là cộng dồn tất cả
+var PF = { gran:'month', nPeriods:24, site:'', sites:null, year:new Date().getFullYear(), scope:'all' };   // sites=null nghĩa là chọn tất cả site
 // var KHUI = { metric:'DoanhThu' };
 // Site kế hoạch tổng hợp toàn hệ thống (khớp KeHoach_PL_Thang)
 var KEHOACH_SITE_TONG = 'Toàn hệ thống A.Kitchen (Tổng hợp toàn bộ site)';
@@ -12146,14 +12146,27 @@ function kh_ach(m, actual, plan){
 
 // function kh_selSites(){ return PF.site ? [PF.site] : (KH ? KH.sites : []); }
 
-function kh_selSites(){
-  if (PF.site) return [PF.site];
+function kh_realSites(){
   if (!KH || !KH.sites) return [];
   // Chỉ site thật — loại site tổng hợp
   return KH.sites.filter(function(s){
     return String(s).toLowerCase().indexOf('toàn hệ thống') < 0 &&
            String(s).toLowerCase().indexOf('tong hop') < 0;
   });
+}
+
+function kh_isAllSites(sites){
+  var real = kh_realSites();
+  if (PF.sites === null || PF.sites === undefined) return true;
+  if (Array.isArray(sites)) {
+    return real.length > 0 && sites.length >= real.length;
+  }
+  return real.length > 0 && PF.sites.length >= real.length;
+}
+
+function kh_selSites(){
+  if (PF.sites === null || PF.sites === undefined) return kh_realSites();
+  return PF.sites.slice();
 }
 
 // Cộng dồn nhiều site trong 1 kỳ hiển thị -> 1 object chuẩn cho METRICS_KH.get()
@@ -12215,9 +12228,9 @@ function kh_periodAgg(per, sites){
   });
 
   // 2) Plan:
-  //    - Đang chọn 1 site  → plan của site đó
-  //    - Tất cả site      → plan của site tổng hợp (nếu có), không cộng từng site
-  var isAllSites = !PF.site;
+  //    - Đang chọn 1 hoặc một nhóm site → cộng plan của đúng các site được chọn
+  //    - Tất cả site                   → plan của site tổng hợp (nếu có), không cộng từng site
+  var isAllSites = kh_isAllSites(sites);
   if (isAllSites) {
     var tongKey = (KH && KH.siteTong) ? KH.siteTong : KEHOACH_SITE_TONG;
     var aTong = per.bySite[tongKey];
@@ -12288,7 +12301,7 @@ function kh_weekAgg(per, weekKey, sites){
     hasActual:false
   };
   if (!per || !per.bySite) return o;
-  var isAllSites = !PF.site;
+  var isAllSites = kh_isAllSites(sites);
   if (isAllSites) {
     var tongKey = (KH && KH.siteTong) ? KH.siteTong : KEHOACH_SITE_TONG;
     var aTong = per.bySite[tongKey];
@@ -12629,7 +12642,7 @@ function loadKeHoach(opts){
   if (box && (!KH_RAW || opts.force)) box.innerHTML = akSkeletonHTML('Kế hoạch');
 
   // Backend cắt kỳ từ ĐẦU danh sách nên phải lấy đủ, rồi client tự lọc theo Năm + Số kỳ.
-  return callAPI('getKeHoachData', {filters: JSON.stringify({ gran: 'month', nPeriods: 480, sites: PF.site ? [PF.site] : [], scope: PF.scope || 'all', sacn: (PF.scope === 'sacn') })})
+  return callAPI('getKeHoachData', {filters: JSON.stringify({ gran: 'month', nPeriods: 480, sites: kh_isAllSites() ? [] : (PF.sites || []), scope: PF.scope || 'all', sacn: (PF.scope === 'sacn') })})
     .then(function(res){
       if (seq !== _tabLoadSeq[tabKey]) return;
       if (res && res.updatedAt) {
@@ -12649,7 +12662,8 @@ function loadKeHoach(opts){
         KH_RAW = res;
         kh_syncPeriodFilter();
         KH = kh_applyGranular(KH_RAW, PF.gran);
-        if (!KH_INIT){ buildKehoachFilters(); KH_INIT = true; }
+        buildKehoachFilters();
+        KH_INIT = true;
         drawKehoach();
       } catch (e) {
         console.error('Lỗi render tab kế hoạch:', e);
@@ -12674,6 +12688,32 @@ function loadKeHoach(opts){
 // Tab ước tính cũng ghi vào KH, nên phải kiểm KH_RAW và bucket lại từ payload gốc của tab này.
 function renderKeHoach(){ if (!KH_RAW){ loadKeHoach(); return; } if (!KH_INIT){ buildKehoachFilters(); KH_INIT = true; } kh_syncPeriodFilter(); KH = kh_applyGranular(KH_RAW, PF.gran); drawKehoach(); }
 
+function updatePfMsLabel(){
+  var msList = document.getElementById('pfMsList');
+  var total = msList ? msList.querySelectorAll('input[type="checkbox"]').length : 0;
+  var n = (PF.sites === null || PF.sites === undefined) ? total : PF.sites.length;
+  var el = document.getElementById('pfMsLabel');
+  if (el) {
+    var txt = '';
+    if (total > 0 && n >= total) {
+      txt = 'Toàn hệ thống A.Kitchen';
+    } else if (n === 0) {
+      txt = 'Chưa chọn site nào';
+    } else if (n === 1) {
+      txt = PF.sites[0];
+    } else {
+      txt = n + ' site đã chọn';
+    }
+    el.textContent = txt;
+    el.title = txt;
+    if (el.parentElement) el.parentElement.title = txt;
+  }
+  var msAll = document.getElementById('pfMsAll');
+  if (msAll) {
+    msAll.classList.toggle('checked', total > 0 && n >= total);
+  }
+}
+
 function buildKehoachFilters(){
   var tgScope = document.getElementById('pfScope');
   if (tgScope) {
@@ -12694,19 +12734,21 @@ function buildKehoachFilters(){
     }).join('');
   }
 
-  var sel = document.getElementById('pfSite');
-  var siteOpts = (KH.sites || []).filter(function(s){
-    var t = String(s).toLowerCase();
-    return t.indexOf('toàn hệ thống') < 0 && t.indexOf('tong hop') < 0;
-  });
-  if (PF.site && siteOpts.indexOf(PF.site) < 0) {
-    PF.site = '';
+  var siteOpts = kh_realSites();
+  if (PF.sites === null || PF.sites === undefined) {
+    PF.sites = siteOpts.slice();
+  } else {
+    PF.sites = PF.sites.filter(function(s){ return siteOpts.indexOf(s) >= 0; });
   }
-  if (sel) {
-    sel.innerHTML = '<option value="">Toàn hệ thống A.Kitchen</option>'+
-     siteOpts.map(function(s){
-       return '<option value="'+esc(s)+'"'+(PF.site===s?' selected':'')+'>'+esc(s)+'</option>';
+  PF.site = (!kh_isAllSites() && PF.sites.length === 1) ? PF.sites[0] : '';
+
+  var msList = document.getElementById('pfMsList');
+  if (msList) {
+    msList.innerHTML = siteOpts.map(function(s){
+      var checked = PF.sites.indexOf(s) >= 0 ? ' checked' : '';
+      return '<label><input type="checkbox" value="'+esc(s)+'"'+checked+'><span class="ms-opt-text">'+esc(s)+'</span></label>';
     }).join('');
+    updatePfMsLabel();
   }
 }
 
@@ -12721,6 +12763,11 @@ function drawKehoach(){
   kh_updatePeriodHint();
   var sites = kh_selSites();
   var periods = KH.periods;
+  if (!sites.length){
+    document.getElementById('tab-kehoach').innerHTML =
+      '<div class="card"><div class="empty">Vui lòng chọn ít nhất 1 site ở bộ lọc phía trên để xem so sánh kế hoạch.</div></div>';
+    return;
+  }
   if (!periods.length){
     document.getElementById('tab-kehoach').innerHTML =
       '<div class="card"><div class="empty">Không có kỳ kế hoạch nào phù hợp bộ lọc</div></div>';
@@ -12731,12 +12778,12 @@ function drawKehoach(){
 
   // Thông tin dự án - chỉ hiện khi chọn đúng 1 site cụ thể
   // So khớp mềm tên site với sheet KeHoach_DuAn
-  // So khớp mềm tên site với sheet KeHoach_DuAn
+  var singleSite = (!kh_isAllSites(sites) && sites.length === 1) ? sites[0] : '';
   var duAnInfo = null;
-  if (PF.site && KH.duAn) {
-    duAnInfo = KH.duAn[PF.site] || null;
+  if (singleSite && KH.duAn) {
+    duAnInfo = KH.duAn[singleSite] || null;
     if (!duAnInfo) {
-      var target = String(PF.site).toLowerCase().replace(/\s+/g,' ').trim();
+      var target = String(singleSite).toLowerCase().replace(/\s+/g,' ').trim();
       Object.keys(KH.duAn).forEach(function(k){
         if (!duAnInfo && String(k).toLowerCase().replace(/\s+/g,' ').trim() === target) {
           duAnInfo = KH.duAn[k];
@@ -12773,10 +12820,10 @@ function drawKehoach(){
     '</div>';
 
     var thamSoList = null;
-    if (KH.thamSo) {
-      thamSoList = KH.thamSo[PF.site] || null;
+    if (singleSite && KH.thamSo) {
+      thamSoList = KH.thamSo[singleSite] || null;
       if (!thamSoList) {
-        var target2 = String(PF.site).toLowerCase().replace(/\s+/g,' ').trim();
+        var target2 = String(singleSite).toLowerCase().replace(/\s+/g,' ').trim();
         Object.keys(KH.thamSo).forEach(function(k){
           if (!thamSoList && String(k).toLowerCase().replace(/\s+/g,' ').trim() === target2) {
             thamSoList = KH.thamSo[k];
@@ -12841,12 +12888,14 @@ function drawKehoach(){
       '</div>')+
     '<div class="tw" id="khDetailWrap">'+kehoachTableHtml(sites, validPeriods)+'</div></div>';
 
-  if (!PF.site){
+  if (kh_isAllSites(sites)){
     html += '<div style="margin-top:9px;font-size:11px;color:#A8A8A8">'+
        'Đang xem toàn hệ thống: Thực tế = cộng '+sites.length+' site · Kế hoạch = dòng tổng hợp "'+
-      esc((KH && KH.siteTong) || KEHOACH_SITE_TONG)+'".'
-      //'Đang xem cộng dồn '+sites.length+' site. Chọn 1 site cụ thể ở bộ lọc phía trên để xem thông tin dự án và giả định kế hoạch.'
-       +
+      esc((KH && KH.siteTong) || KEHOACH_SITE_TONG)+'".'+
+    '</div>';
+  } else if (sites.length > 1) {
+    html += '<div style="margin-top:9px;font-size:11px;color:#A8A8A8">'+
+       'Đang xem '+sites.length+' site đã chọn: Thực tế = cộng '+sites.length+' site · Kế hoạch = cộng kế hoạch '+sites.length+' site.'+
     '</div>';
   }
   html += '<div style="margin-top:9px;font-size:11px;color:#A8A8A8">'+
@@ -14360,8 +14409,10 @@ function bindKehoachEvents(){
   var btnXlsx = document.getElementById('khBtnXlsx');
   if (btnXlsx) btnXlsx.onclick = function(){
     btnXlsx.disabled = true; btnXlsx.innerHTML = '<span class="spin"></span> Đang tạo...';
-    var rows = kh_flattenForExport(kh_selSites(), KH.periods);
-    callPostAPI('exportKeHoach', {rows: rows, tenFile: 'AK_SoSanhKeHoach' + (PF.site ? ('_'+PF.site) : '')})
+    var selSitesExp = kh_selSites();
+    var rows = kh_flattenForExport(selSitesExp, KH.periods);
+    var expSiteSuffix = kh_isAllSites(selSitesExp) ? '' : (selSitesExp.length === 1 ? ('_'+selSitesExp[0]) : ('_'+selSitesExp.length+'sites'));
+    callPostAPI('exportKeHoach', {rows: rows, tenFile: 'AK_SoSanhKeHoach' + expSiteSuffix})
       .then(function(res){
         btnXlsx.disabled = false; btnXlsx.innerHTML = '↓ Excel';
         if (res && res.ok && res.data){
@@ -14415,6 +14466,7 @@ function bindKehoachFilters(){
     var b = e.target.closest('button'); if (!b) return;
     var newScope = b.dataset.v;
     if (PF.scope === newScope) return;
+    if (kh_isAllSites()) PF.sites = null;
     PF.scope = newScope;
     tgScope.querySelectorAll('button').forEach(function(x){ x.classList.toggle('on', x === b); });
     reload(true);
@@ -14440,13 +14492,48 @@ function bindKehoachFilters(){
     reload(false);
   });
 
-  var selSite = document.getElementById('pfSite');
-  if (selSite) selSite.addEventListener('change', function(){
-    PF.site = this.value;
-    KHUI.duAnOpen = false;
-    KHUI.thamSoOpen = false;
-    reload(false);
-  });
+  var msBtn = document.getElementById('pfMsBtn');
+  var msPop = document.getElementById('pfMsPop');
+  var msAll = document.getElementById('pfMsAll');
+  var msList = document.getElementById('pfMsList');
+  if (msBtn && msPop){
+    msBtn.addEventListener('click', function(e){
+      e.stopPropagation();
+      msPop.classList.toggle('open');
+    });
+  }
+  if (msAll && msList){
+    msAll.addEventListener('click', function(e){
+      e.stopPropagation();
+      var cbs = msList.querySelectorAll('input[type="checkbox"]');
+      var allChecked = (cbs.length > 0 && Array.isArray(PF.sites) && PF.sites.length >= cbs.length);
+      PF.sites = [];
+      cbs.forEach(function(cb){
+        cb.checked = !allChecked;
+        if (!allChecked) PF.sites.push(cb.value);
+      });
+      PF.site = (!kh_isAllSites() && PF.sites.length === 1) ? PF.sites[0] : '';
+      KHUI.duAnOpen = false;
+      KHUI.thamSoOpen = false;
+      updatePfMsLabel();
+      reload(false);
+    });
+  }
+  if (msList){
+    msList.addEventListener('change', function(){
+      var cbs = msList.querySelectorAll('input[type="checkbox"]:checked');
+      PF.sites = Array.from(cbs).map(function(cb){ return cb.value; });
+      PF.site = (!kh_isAllSites() && PF.sites.length === 1) ? PF.sites[0] : '';
+      KHUI.duAnOpen = false;
+      KHUI.thamSoOpen = false;
+      updatePfMsLabel();
+      reload(false);
+    });
+  }
+  if (msPop){
+    msPop.addEventListener('click', function(e){ e.stopPropagation(); });
+    document.addEventListener('click', function(){ msPop.classList.remove('open'); });
+  }
 
   var btn = document.getElementById('pfBtnRefresh');
   if (btn) btn.addEventListener('click', function(){
