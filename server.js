@@ -113,10 +113,15 @@ async function handleApiRequest(req, res) {
         data = await api.exportSiteDailyPivotExcel(exportParams);
         break;
       }
+      case 'exportRevEstDailyExcel': {
+        const exportParams = payload?.site !== undefined || payload?.rows !== undefined ? payload : (req.body?.payload || req.body || req.query);
+        data = await api.exportRevEstDailyExcel(exportParams);
+        break;
+      }
       default:
         return res.status(404).json({ status: "error", message: `Unknown action: ${action}` });
     }
-    if (action === "exportIncidents" || action === "exportKeHoach" || action === "exportSiteDailyPivot") {
+    if (action === "exportIncidents" || action === "exportKeHoach" || action === "exportSiteDailyPivot" || action === "exportRevEstDailyExcel") {
       res.setHeader("Cache-Control", "no-store");
     } else {
       res.setHeader("Cache-Control", "public, s-maxage=120, stale-while-revalidate=300");

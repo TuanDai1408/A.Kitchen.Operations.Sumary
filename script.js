@@ -6038,8 +6038,8 @@ function drawRevenue(){
     'Doanh thu & Foodcost (SACN)'
   );
 
-  /* ===== KHỐI 1: KPI TỔNG QUAN (mục 5.1) ===== */
-  html += '<div class="grid g6">';
+  /* ===== KHỐI 1 & 2: KPI TỔNG QUAN + SỐ LƯỢNG THEO ĐVT + ASP (5 card / hàng) ===== */
+  html += '<div class="grid g5">';
 
   html += kpiCard(IC.wallet, 'Doanh thu thuần', fmtMoney(k.netRevenue),
     k.invoiceCount+' hóa đơn • '+fmt(k.qtyPHA || 0)+' suất (PHA)',
@@ -6107,43 +6107,21 @@ function drawRevenue(){
         Math.abs(delta) + '% <span style="color:#B0B0B0;font-weight:400">so kỳ trước</span></div>';
     })() + '</div>';
 
-  // Card thứ 6 của hàng 1: DT thuần / ngày vận hành
+  // Card thứ 6: DT thuần / ngày vận hành (tiếp nối liền mạch trên lưới 5 card/hàng)
   html += kpiCard(IC.line, 'DT thuần / ngày vận hành', fmtMoney(k.netPerDay),
     k.operatingDays+' ngày có phát sinh', null, true, C.brand);
 
-  html += '</div>';
+  // 100 gram = 1 suất → 1 KG = 10 suất (chuẩn hóa qua normalizePortionQty)
+  var qtyBtpSuat = normalizePortionQty(k.qtyKG || 0, 'K003', 'KG');
 
-  /* ===== KHỐI 2: SỐ LƯỢNG THEO ĐVT + ASP ===== */
-  // html += '<div class="grid g6" style="margin-top:13px">';
+  html += kpiCard(IC.meal, 'Số suất ăn', fmt(k.planPortionQty),
+    'Suất quy đổi theo chuẩn Kế hoạch',
+    d(k.planPortionQty, p.planPortionQty), true, C.brand);
 
-
-  // // Chỉ đếm dòng ĐVT = PHA
-  // // Số lượng theo ĐVT
-  // html += kpiCard(IC.meal, 'Số suất ăn', fmt(k.qtyPHA || 0),
-  //   'ĐVT = PHA', d(k.qtyPHA || 0, p.qtyPHA || 0), true, C.brand);
-
-  // html += kpiCard(IC.stack, 'Khối lượng đơn hàng (BTP)', fmt(k.qtyKG || 0),
-  //   'ĐVT = KG', d(k.qtyKG || 0, p.qtyKG || 0), true, C.gold);
-
- /* ===== KHỐI 2: SỐ LƯỢNG THEO ĐVT + ASP ===== */
-   html += '<div class="grid g6" style="margin-top:13px">';
-   
-   // 100 gram = 1 suất → 1 KG = 10 suất (chuẩn hóa qua normalizePortionQty)
-   var qtyBtpSuat = normalizePortionQty(k.qtyKG || 0, 'K003', 'KG');
-
-   html += kpiCard(IC.meal, 'Số suất ăn', fmt(k.planPortionQty),
-     'Suất quy đổi theo chuẩn Kế hoạch',
-     d(k.planPortionQty, p.planPortionQty), true, C.brand);
-   
-   // Khối lượng BTP (KG) + số suất ăn tương ứng
-   html += kpiCard(IC.stack, 'Khối lượng đơn hàng (BTP)', fmt(k.qtyKG || 0),
-     'ĐVT = KG • ≈ ' + fmt(qtyBtpSuat) + ' suất (100g = 1 suất)',
-     d(k.qtyKG || 0, p.qtyKG || 0), true, C.gold);
-
-   
-
-  html += kpiCard(IC.clock, 'Số lần vận chuyển', fmt(k.qtyCHY || 0),
-    'ĐVT = CHY', d(k.qtyCHY || 0, p.qtyCHY || 0), true, C.light);
+  // Khối lượng BTP (KG) + số suất ăn tương ứng
+  html += kpiCard(IC.stack, 'Khối lượng đơn hàng (BTP)', fmt(k.qtyKG || 0),
+    'ĐVT = KG • ≈ ' + fmt(qtyBtpSuat) + ' suất (100g = 1 suất)',
+    d(k.qtyKG || 0, p.qtyKG || 0), true, C.gold);
 
   // Đơn giá TB theo từng ĐVT
   html += kpiCard(IC.meal, 'Đơn giá TB / Suất (PHA)', fmtMoney(k.asp),
@@ -10202,6 +10180,7 @@ function est_sortSiteList(list, col, dir) {
 }
 
 function est_renderSiteTableRows(sortedList) {
+  var selSite = (typeof RF_EST !== 'undefined' && RF_EST.selectedDailySite) ? RF_EST.selectedDailySite : '';
   return sortedList.map(function(s){
     var fcCls = s.fc_pct > 62 ? 'fc-hi' : (s.fc_pct >= 55 ? 'fc-mid' : 'fc-ok');
     var am1Color = s.am1 > 0 ? '#046A38' : (s.am1 < 0 ? '#C0342C' : 'var(--text)');
@@ -10210,11 +10189,15 @@ function est_renderSiteTableRows(sortedList) {
     var am2PctColor = s.bienAM2 > 0 ? '#046A38' : (s.bienAM2 < 0 ? '#C0342C' : 'var(--text)');
     var pctKhColor = s.pctKH >= 100 ? '#046A38' : (s.pctKH >= 95 ? '#FF6720' : (s.pctKH ? '#C0342C' : 'var(--muted)'));
     var pctKhSlColor = s.pctKH_SL >= 100 ? '#046A38' : (s.pctKH_SL >= 95 ? '#FF6720' : (s.pctKH_SL ? '#C0342C' : 'var(--muted)'));
+    var isSel = (selSite && s.site === selSite);
 
-    return '<tr class="hov">' +
+    return '<tr class="hov est-site-row' + (isSel ? ' est-site-selected' : '') + '" data-site="' + esc(s.site) + '" title="Bấm để xem chi tiết theo ngày của ' + esc(s.site) + '">' +
       '<td>' +
-        '<div style="font-weight:700;color:var(--text);">' + esc(s.site) + '</div>' +
-        '<div style="font-size:10.5px;color:var(--muted);">' + esc([s.vungMien, s.loaiCuaHang].filter(Boolean).join(' • ')) + '</div>' +
+        '<div style="font-weight:700;color:' + (isSel ? 'var(--brand)' : 'var(--text)') + ';display:flex;align-items:center;gap:6px;">' +
+          '<span style="font-size:10px;color:var(--brand);opacity:' + (isSel ? '1' : '0.55') + ';">' + (isSel ? '▾' : '▸') + '</span>' +
+          '<span>' + esc(s.site) + '</span>' +
+        '</div>' +
+        '<div style="font-size:10.5px;color:var(--muted);padding-left:14px;">' + esc([s.vungMien, s.loaiCuaHang].filter(Boolean).join(' • ')) + '</div>' +
       '</td>' +
       '<td class="num font-bold">' + fmtMoney(s.dt) + '</td>' +
       '<td class="num">' + (s.hasPlan ? fmtMoney(s.planDT) : '<span style="color:var(--muted);">Chưa có KH</span>') + '</td>' +
@@ -10234,6 +10217,582 @@ function est_renderSiteTableRows(sortedList) {
       '<td class="num font-bold" style="color:' + am2PctColor + ';">' + fmtPct1(s.bienAM2) + '%</td>' +
     '</tr>';
   }).join('');
+}
+
+function est_computeSiteDailyRows(siteName) {
+  var ctx = REV_EST && REV_EST._dailyCtx;
+  if (!ctx || !siteName) return { days: [], totals: null, dateFrom: '', dateTo: '' };
+
+  var khPeriodByKey = {};
+  (ctx.khPeriods || []).forEach(function(per){ khPeriodByKey[per.key] = per; });
+  var ps = est_matchPlanSite(siteName, ctx.khSites || []);
+
+  var dayMap = {};
+  (ctx.rows || []).forEach(function(r){
+    if (r.site !== siteName) return;
+    var d = r.ngay || '';
+    if (!d) return;
+    // Giới hạn khoảng ngày theo filter trên thanh filter của tab
+    if (ctx.dateFrom && d < ctx.dateFrom) return;
+    if (ctx.dateTo && d > ctx.dateTo) return;
+    if (!dayMap[d]) {
+      dayMap[d] = {
+        ngay: d,
+        ky: d.substring(0, 7),
+        dt: 0,
+        dtReal: 0,
+        dtEst: 0,
+        fc: 0,
+        suat: 0,
+        hasReal: false,
+        hasEst: false
+      };
+    }
+    var item = dayMap[d];
+    var rev = Number(r.netRevenue || 0);
+    item.dt += rev;
+    if (r.isEstimate) { item.dtEst += rev; item.hasEst = true; }
+    else { item.dtReal += rev; item.hasReal = true; }
+    item.fc += Number(r.foodCost || 0);
+    item.suat += Number(r.portionQty || 0);
+  });
+
+  var days = Object.keys(dayMap).sort().map(function(d){
+    var o = dayMap[d];
+    var parts = d.split('-');
+    var daysInMonth = (parts.length === 3) ? new Date(Number(parts[0]), Number(parts[1]), 0).getDate() : 30;
+    var mKey = o.ky;
+    var planDTMonth = 0, planSLMonth = 0;
+    var perObj = khPeriodByKey[mKey];
+    if (perObj && perObj.bySite && perObj.bySite[ps]) {
+      var pSite = perObj.bySite[ps];
+      planDTMonth = pSite.DoanhThu ? pSite.DoanhThu.plan : 0;
+      planSLMonth = pSite.SanLuongTong ? pSite.SanLuongTong.plan : 0;
+    } else if (ctx.planMap && ctx.planMap[ps + '|' + mKey]) {
+      var p2 = ctx.planMap[ps + '|' + mKey];
+      planDTMonth = p2.doanhThu || 0;
+      planSLMonth = p2.sanLuong || 0;
+    }
+    var nsMonth = (ctx.nsMap && ctx.nsMap[ps + '|' + mKey]) ? ctx.nsMap[ps + '|' + mKey] : 0;
+
+    o.planDT = planDTMonth > 0 ? (planDTMonth / daysInMonth) : 0;
+    o.planSL = planSLMonth > 0 ? (planSLMonth / daysInMonth) : 0;
+    o.hasPlan = o.planDT > 0;
+    o.pctKH = o.planDT > 0 ? (o.dt / o.planDT * 100) : null;
+    o.pctKH_SL = o.planSL > 0 ? (o.suat / o.planSL * 100) : null;
+    o.fc_pct = o.dt > 0 ? (o.fc / o.dt * 100) : 0;
+    o.am1 = o.dt - o.fc;
+    o.am1_pct = o.dt > 0 ? (o.am1 / o.dt * 100) : 0;
+    o.ns = nsMonth > 0 ? (nsMonth / daysInMonth) : 0;
+    o.hasNS = o.ns > 0;
+    o.am2 = o.am1 - (o.hasNS ? o.ns : 0);
+    o.bienAM2 = o.dt > 0 ? (o.am2 / o.dt * 100) : 0;
+    o.nguon = (o.hasReal && o.hasEst) ? 'Billing + EST.' : (o.hasEst ? 'Ước tính (EST.)' : 'Billing thật');
+    return o;
+  });
+
+  var tot = { dt: 0, dtReal: 0, dtEst: 0, planDT: 0, planSL: 0, suat: 0, fc: 0, am1: 0, ns: 0, am2: 0, hasPlan: false, hasNS: false };
+  days.forEach(function(o){
+    tot.dt += o.dt;
+    tot.dtReal += o.dtReal;
+    tot.dtEst += o.dtEst;
+    tot.planDT += o.planDT;
+    tot.planSL += o.planSL;
+    tot.suat += o.suat;
+    tot.fc += o.fc;
+    tot.am1 += o.am1;
+    if (o.hasPlan) tot.hasPlan = true;
+    if (o.hasNS) { tot.ns += o.ns; tot.hasNS = true; }
+  });
+  tot.am2 = tot.am1 - (tot.hasNS ? tot.ns : 0);
+  tot.pctKH = tot.planDT > 0 ? (tot.dt / tot.planDT * 100) : null;
+  tot.pctKH_SL = tot.planSL > 0 ? (tot.suat / tot.planSL * 100) : null;
+  tot.fc_pct = tot.dt > 0 ? (tot.fc / tot.dt * 100) : 0;
+  tot.am1_pct = tot.dt > 0 ? (tot.am1 / tot.dt * 100) : 0;
+  tot.bienAM2 = tot.dt > 0 ? (tot.am2 / tot.dt * 100) : 0;
+
+  var actualFrom = ctx.dateFrom || (days.length ? days[0].ngay : '');
+  var actualTo = ctx.dateTo || (days.length ? days[days.length - 1].ngay : '');
+  return { days: days, totals: tot, dateFrom: actualFrom, dateTo: actualTo };
+}
+
+function est_fmtDmy(d) {
+  if (!d) return '';
+  var p = String(d).split('-');
+  return p.length === 3 ? (p[2] + '/' + p[1] + '/' + p[0]) : d;
+}
+
+function est_computeExportDailyRows(siteParam, fromDate, toDate) {
+  var ctx = REV_EST && REV_EST._dailyCtx;
+  if (!ctx) return { days: [], totals: null, dateFrom: fromDate || '', dateTo: toDate || '', siteCount: 0 };
+
+  var isAll = (!siteParam || siteParam === 'ALL' || siteParam === 'all');
+  var khPeriodByKey = {};
+  (ctx.khPeriods || []).forEach(function(per){ khPeriodByKey[per.key] = per; });
+
+  var sourceRows = ctx.allRows || ctx.rows || [];
+  var pairMap = {};
+  var siteSet = {};
+
+  sourceRows.forEach(function(r){
+    var s = r.site || '';
+    if (!s) return;
+    if (!isAll && s !== siteParam) return;
+    var d = r.ngay || '';
+    if (!d) return;
+    if (fromDate && d < fromDate) return;
+    if (toDate && d > toDate) return;
+
+    siteSet[s] = 1;
+    var k = d + '|' + s;
+    if (!pairMap[k]) {
+      pairMap[k] = {
+        ngay: d,
+        site: s,
+        ky: d.substring(0, 7),
+        dt: 0,
+        dtReal: 0,
+        dtEst: 0,
+        fc: 0,
+        suat: 0,
+        hasReal: false,
+        hasEst: false
+      };
+    }
+    var item = pairMap[k];
+    var rev = Number(r.netRevenue || 0);
+    item.dt += rev;
+    if (r.isEstimate) { item.dtEst += rev; item.hasEst = true; }
+    else { item.dtReal += rev; item.hasReal = true; }
+    item.fc += Number(r.foodCost || 0);
+    item.suat += Number(r.portionQty || 0);
+  });
+
+  var psCache = {};
+  var days = Object.values(pairMap).sort(function(a, b){
+    var dc = String(a.ngay).localeCompare(String(b.ngay));
+    return dc !== 0 ? dc : String(a.site).localeCompare(String(b.site), 'vi');
+  }).map(function(o){
+    if (psCache[o.site] === undefined) {
+      psCache[o.site] = est_matchPlanSite(o.site, ctx.khSites || []);
+    }
+    var ps = psCache[o.site];
+    var parts = o.ngay.split('-');
+    var daysInMonth = (parts.length === 3) ? new Date(Number(parts[0]), Number(parts[1]), 0).getDate() : 30;
+    var mKey = o.ky;
+    var planDTMonth = 0, planSLMonth = 0;
+    var perObj = khPeriodByKey[mKey];
+    if (perObj && perObj.bySite && perObj.bySite[ps]) {
+      var pSite = perObj.bySite[ps];
+      planDTMonth = pSite.DoanhThu ? pSite.DoanhThu.plan : 0;
+      planSLMonth = pSite.SanLuongTong ? pSite.SanLuongTong.plan : 0;
+    } else if (ctx.planMap && ctx.planMap[ps + '|' + mKey]) {
+      var p2 = ctx.planMap[ps + '|' + mKey];
+      planDTMonth = p2.doanhThu || 0;
+      planSLMonth = p2.sanLuong || 0;
+    }
+    var nsMonth = (ctx.nsMap && ctx.nsMap[ps + '|' + mKey]) ? ctx.nsMap[ps + '|' + mKey] : 0;
+
+    o.planDT = planDTMonth > 0 ? (planDTMonth / daysInMonth) : 0;
+    o.planSL = planSLMonth > 0 ? (planSLMonth / daysInMonth) : 0;
+    o.hasPlan = o.planDT > 0;
+    o.pctKH = o.planDT > 0 ? (o.dt / o.planDT * 100) : null;
+    o.pctKH_SL = o.planSL > 0 ? (o.suat / o.planSL * 100) : null;
+    o.fc_pct = o.dt > 0 ? (o.fc / o.dt * 100) : 0;
+    o.am1 = o.dt - o.fc;
+    o.am1_pct = o.dt > 0 ? (o.am1 / o.dt * 100) : 0;
+    o.ns = nsMonth > 0 ? (nsMonth / daysInMonth) : 0;
+    o.hasNS = o.ns > 0;
+    o.am2 = o.am1 - (o.hasNS ? o.ns : 0);
+    o.bienAM2 = o.dt > 0 ? (o.am2 / o.dt * 100) : 0;
+    o.nguon = (o.hasReal && o.hasEst) ? 'Billing + EST.' : (o.hasEst ? 'Ước tính (EST.)' : 'Billing thật');
+    return o;
+  });
+
+  var tot = { dt: 0, planDT: 0, planSL: 0, suat: 0, fc: 0, am1: 0, ns: 0, am2: 0, hasPlan: false, hasNS: false };
+  days.forEach(function(o){
+    tot.dt += o.dt;
+    tot.planDT += o.planDT;
+    tot.planSL += o.planSL;
+    tot.suat += o.suat;
+    tot.fc += o.fc;
+    tot.am1 += o.am1;
+    if (o.hasPlan) tot.hasPlan = true;
+    if (o.hasNS) { tot.ns += o.ns; tot.hasNS = true; }
+  });
+  tot.am2 = tot.am1 - (tot.hasNS ? tot.ns : 0);
+  tot.pctKH = tot.planDT > 0 ? (tot.dt / tot.planDT * 100) : null;
+  tot.pctKH_SL = tot.planSL > 0 ? (tot.suat / tot.planSL * 100) : null;
+  tot.fc_pct = tot.dt > 0 ? (tot.fc / tot.dt * 100) : 0;
+  tot.am1_pct = tot.dt > 0 ? (tot.am1 / tot.dt * 100) : 0;
+  tot.bienAM2 = tot.dt > 0 ? (tot.am2 / tot.dt * 100) : 0;
+
+  var actualFrom = fromDate || (days.length ? days[0].ngay : '');
+  var actualTo = toDate || (days.length ? days[days.length - 1].ngay : '');
+  return { days: days, totals: tot, dateFrom: actualFrom, dateTo: actualTo, siteCount: Object.keys(siteSet).length };
+}
+
+function closeEstDailyExportModal() {
+  var ov = document.getElementById('modalEstDailyExport');
+  if (ov) ov.classList.remove('open');
+}
+
+function updateEstDailyExportPreview() {
+  var siteSel = document.getElementById('estExpSiteSelect');
+  var fromEl = document.getElementById('estExpFrom');
+  var toEl = document.getElementById('estExpTo');
+  var prevEl = document.getElementById('estExpPreview');
+  if (!prevEl) return;
+
+  var selSite = siteSel ? siteSel.value : 'ALL';
+  var from = fromEl ? fromEl.value : '';
+  var to = toEl ? toEl.value : '';
+
+  if (from && to && from > to) {
+    prevEl.innerHTML = '<span style="color:#C0342C;font-weight:700;">⚠️ Ngày bắt đầu không được lớn hơn ngày kết thúc.</span>';
+    return;
+  }
+
+  var res = est_computeExportDailyRows(selSite, from, to);
+  if (!res.days.length) {
+    prevEl.innerHTML = '<span style="color:#B45309;font-weight:600;">Không có dữ liệu phát sinh trong phạm vi đã chọn.</span>';
+    return;
+  }
+  var siteTxt = selSite === 'ALL' ? (res.siteCount + ' site') : esc(selSite);
+  var rangeTxt = (res.dateFrom && res.dateTo) ? (est_fmtDmy(res.dateFrom) + ' → ' + est_fmtDmy(res.dateTo)) : 'Toàn kỳ';
+  prevEl.innerHTML = 'Sẽ xuất <b>' + res.days.length.toLocaleString('vi-VN') + ' dòng</b> (' + siteTxt + ' · ' + esc(rangeTxt) + ') · Tổng DT: <b style="color:var(--brand)">' + fmtMoney(res.totals.dt) + '</b>';
+}
+
+function openEstDailyExportModal(defaultSite) {
+  var ctx = REV_EST && REV_EST._dailyCtx;
+  if (!ctx || !(ctx.allRows || ctx.rows || []).length) {
+    toast('Chưa có dữ liệu Doanh thu ước tính để xuất');
+    return;
+  }
+
+  ensureExportSiteDailyStyles();
+  var ov = document.getElementById('modalEstDailyExport');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'modalEstDailyExport';
+    ov.className = 'exp-ov';
+    ov.innerHTML =
+      '<div class="exp-mod">' +
+        '<div class="exp-mod-h">' +
+          '<button type="button" class="exp-mod-x" id="estExpCloseX" aria-label="Đóng">×</button>' +
+          '<h2>' + svg(IC.table, 18, '#046A38') + ' Xuất Excel Chi Tiết Theo Ngày</h2>' +
+          '<div class="sub">Doanh thu ước tính · Font Aptos · Header in đậm nền màu</div>' +
+        '</div>' +
+        '<div class="exp-mod-b">' +
+          '<div class="exp-form-group">' +
+            '<label class="exp-label" for="estExpSiteSelect">Chọn Site / Điểm bán:</label>' +
+            '<select id="estExpSiteSelect" class="exp-select"></select>' +
+          '</div>' +
+          '<div class="exp-form-group">' +
+            '<label class="exp-label">Khoảng ngày muốn xuất:</label>' +
+            '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">' +
+              '<div>' +
+                '<span style="font-size:11.5px;color:#64748B;display:block;margin-bottom:3px;">Từ ngày:</span>' +
+                '<input type="date" id="estExpFrom" class="exp-input" style="width:100%;">' +
+              '</div>' +
+              '<div>' +
+                '<span style="font-size:11.5px;color:#64748B;display:block;margin-bottom:3px;">Đến ngày:</span>' +
+                '<input type="date" id="estExpTo" class="exp-input" style="width:100%;">' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div id="estExpPreview" style="background:#F1F5F9;border:1px solid #CBD5E1;border-radius:8px;padding:10px 14px;font-size:12.5px;color:#334155;line-height:1.5;"></div>' +
+        '</div>' +
+        '<div class="exp-mod-f">' +
+          '<button type="button" class="btn" id="estExpCancelBtn" style="padding:8px 16px;background:#F1F5F9;border:1px solid #CBD5E1;border-radius:8px;font-weight:600;color:#475569;cursor:pointer;">Đóng</button>' +
+          '<button type="button" class="btn" id="estExpSubmitBtn" style="padding:8px 20px;background:#046A38;border:none;border-radius:8px;font-weight:600;color:#FFFFFF;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">⬇ Tải file Excel (.xlsx)</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(ov);
+    ov.addEventListener('click', function(e){ if (e.target === ov) closeEstDailyExportModal(); });
+    document.getElementById('estExpCloseX').addEventListener('click', closeEstDailyExportModal);
+    document.getElementById('estExpCancelBtn').addEventListener('click', closeEstDailyExportModal);
+    document.getElementById('estExpSiteSelect').addEventListener('change', updateEstDailyExportPreview);
+    document.getElementById('estExpFrom').addEventListener('change', updateEstDailyExportPreview);
+    document.getElementById('estExpTo').addEventListener('change', updateEstDailyExportPreview);
+    document.getElementById('estExpSubmitBtn').addEventListener('click', doExportRevEstDailyExcel);
+    document.addEventListener('keydown', function(e){
+      if (e.key === 'Escape' && ov.classList.contains('open')) closeEstDailyExportModal();
+    });
+  }
+
+  // Nạp danh sách site & khoảng ngày mặc định
+  var allRows = ctx.allRows || ctx.rows || [];
+  var siteSet = {};
+  var minD = '', maxD = '';
+  allRows.forEach(function(r){
+    if (r.site) siteSet[r.site] = 1;
+    if (r.ngay) {
+      if (!minD || r.ngay < minD) minD = r.ngay;
+      if (!maxD || r.ngay > maxD) maxD = r.ngay;
+    }
+  });
+  var sites = Object.keys(siteSet).sort(function(a, b){ return a.localeCompare(b, 'vi'); });
+
+  var siteSel = document.getElementById('estExpSiteSelect');
+  if (siteSel) {
+    var optsHtml = '<option value="ALL">Tất cả các site (' + sites.length + ' site)</option>';
+    sites.forEach(function(s){
+      optsHtml += '<option value="' + esc(s) + '">' + esc(s) + '</option>';
+    });
+    siteSel.innerHTML = optsHtml;
+    siteSel.value = (defaultSite && siteSet[defaultSite]) ? defaultSite : 'ALL';
+  }
+
+  // Mặc định khoảng ngày theo thanh filter hiện tại (hoặc khoảng dữ liệu)
+  var defFrom = ctx.dateFrom || '';
+  var defTo = ctx.dateTo || '';
+  if (!defFrom || !defTo) {
+    var scopedRows = ctx.rows || allRows;
+    scopedRows.forEach(function(r){
+      if (r.ngay) {
+        if (!defFrom || r.ngay < defFrom) defFrom = r.ngay;
+        if (!defTo || r.ngay > defTo) defTo = r.ngay;
+      }
+    });
+  }
+  var fromEl = document.getElementById('estExpFrom');
+  var toEl = document.getElementById('estExpTo');
+  if (fromEl) { fromEl.min = minD || ''; fromEl.max = maxD || ''; fromEl.value = defFrom || minD || ''; }
+  if (toEl) { toEl.min = minD || ''; toEl.max = maxD || ''; toEl.value = defTo || maxD || ''; }
+
+  updateEstDailyExportPreview();
+  ov.classList.add('open');
+}
+
+async function doExportRevEstDailyExcel() {
+  var siteSel = document.getElementById('estExpSiteSelect');
+  var fromEl = document.getElementById('estExpFrom');
+  var toEl = document.getElementById('estExpTo');
+  var submitBtn = document.getElementById('estExpSubmitBtn');
+
+  var selSite = siteSel ? siteSel.value : 'ALL';
+  var from = fromEl ? fromEl.value : '';
+  var to = toEl ? toEl.value : '';
+
+  if (from && to && from > to) {
+    toast('Ngày bắt đầu không được lớn hơn ngày kết thúc');
+    return;
+  }
+
+  var computed = est_computeExportDailyRows(selSite, from, to);
+  if (!computed.days.length) {
+    toast('Không có dữ liệu theo ngày để xuất Excel');
+    return;
+  }
+
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = 'Đang tạo file Excel...';
+  }
+
+  try {
+    var res = await callPostAPI('exportRevEstDailyExcel', {
+      site: selSite,
+      from: computed.dateFrom,
+      to: computed.dateTo,
+      rows: computed.days,
+      totals: computed.totals
+    });
+    if (res && res.ok && res.data) {
+      downloadBase64File(res.data, res.name || 'DoanhThuUocTinh_TheoNgay.xlsx', res.mimeType);
+      toast('Đã tải thành công ' + (res.name || 'file Excel') + ' (' + computed.days.length + ' dòng)');
+      closeEstDailyExportModal();
+    } else {
+      throw new Error((res && res.message) || 'Không thể tạo file Excel từ máy chủ');
+    }
+  } catch (err) {
+    console.warn('exportRevEstDailyExcel server error, fallback client:', err);
+    est_exportSiteDailyExcelFallback(selSite, computed);
+    closeEstDailyExportModal();
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = '⬇ Tải file Excel (.xlsx)';
+    }
+  }
+}
+
+function est_exportSiteDailyExcelFallback(siteParam, computed) {
+  var isAll = (!siteParam || siteParam === 'ALL' || siteParam === 'all');
+  var siteDisplay = isAll ? 'Tat_ca_cac_site' : siteParam;
+  var headers = [
+    'Ngày', 'Site / Điểm bán', 'DT Ước tính (VNĐ)', 'DT Kế hoạch (VNĐ)', '% Đạt KH (DT)',
+    'Sản lượng (Suất)', '% Đạt KH (SL)', 'Giá vốn FC (VNĐ)', 'FC %',
+    'AM1 Lãi gộp (VNĐ)', 'Biên AM1 %', 'CP Nhân sự (VNĐ)', 'Lãi AM2 (VNĐ)', 'Biên AM2 %', 'Nguồn dữ liệu'
+  ];
+  var wsData = [headers];
+  computed.days.forEach(function(o){
+    wsData.push([
+      est_fmtDmy(o.ngay),
+      o.site,
+      Math.round(o.dt),
+      o.hasPlan ? Math.round(o.planDT) : 0,
+      o.pctKH !== null ? Number(o.pctKH.toFixed(1)) : '',
+      Math.round(o.suat),
+      o.pctKH_SL !== null ? Number(o.pctKH_SL.toFixed(1)) : '',
+      Math.round(o.fc),
+      Number(o.fc_pct.toFixed(1)),
+      Math.round(o.am1),
+      Number(o.am1_pct.toFixed(1)),
+      o.hasNS ? Math.round(o.ns) : 0,
+      Math.round(o.am2),
+      Number(o.bienAM2.toFixed(1)),
+      o.nguon
+    ]);
+  });
+  var t = computed.totals;
+  wsData.push([
+    'TỔNG (' + computed.days.length + ' dòng)',
+    isAll ? 'Tất cả các Site' : siteParam,
+    Math.round(t.dt),
+    t.hasPlan ? Math.round(t.planDT) : 0,
+    t.pctKH !== null ? Number(t.pctKH.toFixed(1)) : '',
+    Math.round(t.suat),
+    t.pctKH_SL !== null ? Number(t.pctKH_SL.toFixed(1)) : '',
+    Math.round(t.fc),
+    Number(t.fc_pct.toFixed(1)),
+    Math.round(t.am1),
+    Number(t.am1_pct.toFixed(1)),
+    t.hasNS ? Math.round(t.ns) : 0,
+    Math.round(t.am2),
+    Number(t.bienAM2.toFixed(1)),
+    ''
+  ]);
+  var safeSite = (typeof removeVietnameseTones === 'function' ? removeVietnameseTones(siteDisplay) : siteDisplay.replace(/[^a-zA-Z0-9]/g, '_')).slice(0, 35);
+  var dRange = (computed.dateFrom || 'all') + '_' + (computed.dateTo || 'now');
+  var fileName = 'DoanhThuUocTinh_TheoNgay_' + safeSite + '_' + dRange + '.xlsx';
+  if (typeof XLSX !== 'undefined') {
+    var wb = XLSX.utils.book_new();
+    var ws = XLSX.utils.aoa_to_sheet(wsData);
+    XLSX.utils.book_append_sheet(wb, ws, 'ChiTietTheoNgay');
+    XLSX.writeFile(wb, fileName);
+    toast('Đã xuất ' + fileName);
+  }
+}
+
+function est_renderSiteDailyPanel(siteName, shouldScroll) {
+  var box = document.getElementById('estSiteDailyBox');
+  if (!box) return;
+  if (!siteName) {
+    box.innerHTML = '';
+    return;
+  }
+
+  var res = est_computeSiteDailyRows(siteName);
+  var days = res.days;
+  var t = res.totals;
+  var rangeLabel = (res.dateFrom && res.dateTo)
+    ? (est_fmtDmy(res.dateFrom) + ' → ' + est_fmtDmy(res.dateTo))
+    : 'Toàn kỳ đang lọc';
+
+  var rowsHtml = '';
+  if (!days.length) {
+    rowsHtml = '<tr><td colspan="13" class="ctr" style="padding:20px;color:var(--muted);">Không có dữ liệu theo ngày trong khoảng lọc hiện tại.</td></tr>';
+  } else {
+    rowsHtml = days.map(function(o){
+      var fcCls = o.fc_pct > 62 ? 'fc-hi' : (o.fc_pct >= 55 ? 'fc-mid' : 'fc-ok');
+      var am1Color = o.am1 > 0 ? '#046A38' : (o.am1 < 0 ? '#C0342C' : 'var(--text)');
+      var am1PctColor = o.am1_pct > 0 ? '#046A38' : (o.am1_pct < 0 ? '#C0342C' : 'var(--text)');
+      var am2Color = o.am2 > 0 ? '#046A38' : (o.am2 < 0 ? '#C0342C' : 'var(--text)');
+      var am2PctColor = o.bienAM2 > 0 ? '#046A38' : (o.bienAM2 < 0 ? '#C0342C' : 'var(--text)');
+      var pctKhColor = o.pctKH >= 100 ? '#046A38' : (o.pctKH >= 95 ? '#FF6720' : (o.pctKH ? '#C0342C' : 'var(--muted)'));
+      var pctKhSlColor = o.pctKH_SL >= 100 ? '#046A38' : (o.pctKH_SL >= 95 ? '#FF6720' : (o.pctKH_SL ? '#C0342C' : 'var(--muted)'));
+      var tagCls = (o.hasEst && !o.hasReal) ? 'tag-bad' : (o.hasEst ? 'tag-warn' : 'tag-ok');
+      return '<tr class="hov">' +
+        '<td style="font-weight:700;white-space:nowrap;">' + esc(est_fmtDmy(o.ngay)) + '</td>' +
+        '<td class="num font-bold">' + fmtMoney(o.dt) + '</td>' +
+        '<td class="num">' + (o.hasPlan ? fmtMoney(o.planDT) : '<span style="color:var(--muted);">—</span>') + '</td>' +
+        '<td class="ctr font-bold" style="color:' + pctKhColor + ';">' + (o.pctKH !== null ? fmtPct1(o.pctKH) + '%' : '—') + '</td>' +
+        '<td class="num font-bold">' + Math.round(o.suat).toLocaleString('vi-VN') + '</td>' +
+        '<td class="ctr font-bold" style="color:' + pctKhSlColor + ';">' + (o.pctKH_SL !== null ? fmtPct1(o.pctKH_SL) + '%' : '—') + '</td>' +
+        '<td class="num">' + fmtMoney(o.fc) + '</td>' +
+        '<td class="num ' + fcCls + '">' + fmtPct1(o.fc_pct) + '%</td>' +
+        '<td class="num font-bold" style="color:' + am1Color + ';">' + fmtMoney(o.am1) + '</td>' +
+        '<td class="num font-bold" style="color:' + am1PctColor + ';">' + fmtPct1(o.am1_pct) + '%</td>' +
+        '<td class="num">' + (o.hasNS ? fmtMoney(o.ns) : '<span style="color:var(--muted);">—</span>') + '</td>' +
+        '<td class="num font-bold" style="color:' + am2Color + ';">' + fmtMoney(o.am2) + '</td>' +
+        '<td class="num font-bold" style="color:' + am2PctColor + ';">' + fmtPct1(o.bienAM2) + '%</td>' +
+        '<td class="ctr"><span class="tag ' + tagCls + '">' + esc(o.nguon) + '</span></td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  var tfootHtml = days.length ? (
+    '<tfoot><tr style="background:#F4F7F5;font-weight:800;border-top:2px solid var(--brand);">' +
+      '<td>TỔNG (' + days.length + ' ngày)</td>' +
+      '<td class="num font-bold">' + fmtMoney(t.dt) + '</td>' +
+      '<td class="num">' + (t.hasPlan ? fmtMoney(t.planDT) : '—') + '</td>' +
+      '<td class="ctr" style="color:' + (t.pctKH >= 100 ? '#046A38' : (t.pctKH >= 95 ? '#FF6720' : '#C0342C')) + ';">' + (t.pctKH !== null ? fmtPct1(t.pctKH) + '%' : '—') + '</td>' +
+      '<td class="num font-bold">' + Math.round(t.suat).toLocaleString('vi-VN') + '</td>' +
+      '<td class="ctr" style="color:' + (t.pctKH_SL >= 100 ? '#046A38' : (t.pctKH_SL >= 95 ? '#FF6720' : '#C0342C')) + ';">' + (t.pctKH_SL !== null ? fmtPct1(t.pctKH_SL) + '%' : '—') + '</td>' +
+      '<td class="num">' + fmtMoney(t.fc) + '</td>' +
+      '<td class="num ' + (t.fc_pct > 62 ? 'fc-hi' : 'fc-ok') + '">' + fmtPct1(t.fc_pct) + '%</td>' +
+      '<td class="num font-bold" style="color:' + (t.am1 > 0 ? '#046A38' : (t.am1 < 0 ? '#C0342C' : 'var(--text)')) + ';">' + fmtMoney(t.am1) + '</td>' +
+      '<td class="num font-bold" style="color:' + (t.am1_pct > 0 ? '#046A38' : (t.am1_pct < 0 ? '#C0342C' : 'var(--text)')) + ';">' + fmtPct1(t.am1_pct) + '%</td>' +
+      '<td class="num">' + (t.hasNS ? fmtMoney(t.ns) : '—') + '</td>' +
+      '<td class="num font-bold" style="color:' + (t.am2 > 0 ? '#046A38' : (t.am2 < 0 ? '#C0342C' : 'var(--text)')) + ';">' + fmtMoney(t.am2) + '</td>' +
+      '<td class="num font-bold" style="color:' + (t.bienAM2 > 0 ? '#046A38' : (t.bienAM2 < 0 ? '#C0342C' : 'var(--text)')) + ';">' + fmtPct1(t.bienAM2) + '%</td>' +
+      '<td></td>' +
+    '</tr></tfoot>'
+  ) : '';
+
+  box.innerHTML = '<div class="card est-daily-card">' +
+    '<div class="card-t" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">' +
+      '<div>' +
+        '<h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> Chi tiết theo ngày — ' + esc(siteName) + '</h3>' +
+        '<span style="font-size:11.5px;color:var(--muted);">Khoảng ngày lọc: <b>' + esc(rangeLabel) + '</b> · ' + days.length + ' ngày có phát sinh · Kế hoạch &amp; CP nhân sự phân bổ theo ngày trong tháng</span>' +
+      '</div>' +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+        '<button type="button" class="btn btn-fill" id="estDailyXlsxBtn">⬇ Xuất Excel (.xlsx)</button>' +
+        '<button type="button" class="btn btn-out" id="estDailyCloseBtn" title="Đóng bảng chi tiết ngày">✕ Đóng</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="tw" style="max-height:460px;overflow-y:auto;">' +
+      '<table id="tblEstSiteDaily">' +
+        '<thead><tr>' +
+          '<th>Ngày</th>' +
+          '<th class="num">DT Ước tính</th>' +
+          '<th class="num">DT Kế hoạch</th>' +
+          '<th class="ctr">% Đạt KH (DT)</th>' +
+          '<th class="num">Sản lượng</th>' +
+          '<th class="ctr">% Đạt KH (SL)</th>' +
+          '<th class="num">Giá vốn (FC)</th>' +
+          '<th class="num">FC %</th>' +
+          '<th class="num">AM1 (Lãi gộp)</th>' +
+          '<th class="num">Biên AM1 %</th>' +
+          '<th class="num">CP Nhân sự</th>' +
+          '<th class="num">Lãi AM2</th>' +
+          '<th class="num">Biên AM2 %</th>' +
+          '<th class="ctr">Nguồn</th>' +
+        '</tr></thead>' +
+        '<tbody>' + rowsHtml + '</tbody>' +
+        tfootHtml +
+      '</table>' +
+    '</div>' +
+  '</div>';
+
+  var expBtn = document.getElementById('estDailyXlsxBtn');
+  if (expBtn) {
+    expBtn.addEventListener('click', function(){ openEstDailyExportModal(siteName); });
+  }
+  var closeBtn = document.getElementById('estDailyCloseBtn');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', function(){
+      RF_EST.selectedDailySite = '';
+      box.innerHTML = '';
+      var tbody = document.getElementById('tblEstSiteBody');
+      if (tbody && REV_EST.lastSiteList) tbody.innerHTML = est_renderSiteTableRows(REV_EST.lastSiteList);
+    });
+  }
+  if (shouldScroll) {
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
 }
 
 // Đối chiếu nguồn số liệu: tab này đọc transactions_est (billing thật + dòng EST.*),
@@ -10639,8 +11198,24 @@ function computeAndDrawRevenueEst(){
     }
   });
 
-  // Lưu siteList vào REV_EST để CSV export dùng lại
-  if (REV_EST) REV_EST.lastSiteList = siteList;
+  // Lưu siteList và ngữ cảnh chi tiết ngày vào REV_EST
+  if (REV_EST) {
+    REV_EST.lastSiteList = siteList;
+    REV_EST._dailyCtx = {
+      allRows: allRows,
+      rows: rows,
+      khData: khData,
+      khPeriods: khPeriods,
+      khSites: khSites,
+      planMap: planMap,
+      nsMap: nsMap,
+      dateFrom: RF_EST.from || '',
+      dateTo: RF_EST.to || ''
+    };
+  }
+  if (RF_EST.selectedDailySite && !siteMap[RF_EST.selectedDailySite]) {
+    RF_EST.selectedDailySite = '';
+  }
 
   // 4. Insights tự động
   var sortedByFC = siteList.slice().filter(function(s){ return s.dt > 0; }).sort(function(a,b){ return b.fc_pct - a.fc_pct; });
@@ -10905,11 +11480,12 @@ function computeAndDrawRevenueEst(){
 
   // Khối 6: Bảng chi tiết Site (Format % 1 chữ số thập phân, Thêm cột AM1 tiền, Màu AM1/AM2 theo giá trị, Sort cột)
   html += '<div class="card">' +
-    '<div class="card-t">' +
+    '<div class="card-t" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">' +
       '<div>' +
         '<h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3h18v18H3zM3 9h18M9 21V9"/></svg> Bảng Chi Tiết Doanh Thu, Kế Hoạch & Lợi Nhuận Theo Site</h3>' +
-        '<span style="font-size:11px;color:var(--muted);">Bấm tiêu đề cột để sắp xếp ▲▼. AM1/AM2 xanh khi > 0, đỏ khi < 0, format % 1 chữ số thập phân</span>' +
+        '<span style="font-size:11px;color:var(--muted);">Bấm vào từng dòng Site để xem chi tiết theo ngày &amp; xuất Excel ở bên dưới · Bấm tiêu đề cột để sắp xếp ▲▼</span>' +
       '</div>' +
+      '<button type="button" class="btn btn-out" id="estTableDailyXlsxBtn">⬇ Xuất chi tiết ngày (.xlsx)</button>' +
     '</div>' +
     '<div class="tw">' +
       '<table id="tblEstSite">' +
@@ -10956,6 +11532,7 @@ function computeAndDrawRevenueEst(){
         '</tfoot>' +
       '</table>' +
     '</div>' +
+    '<div id="estSiteDailyBox"></div>' +
   '</div>'; // Hết Khối 6
 
   html += '</div>'; // Hết wrap
@@ -11002,6 +11579,33 @@ function computeAndDrawRevenueEst(){
         if (tbody) tbody.innerHTML = est_renderSiteTableRows(sorted);
       });
     }
+    var tbodyClick = document.getElementById('tblEstSiteBody');
+    if (tbodyClick) {
+      tbodyClick.addEventListener('click', function(e) {
+        var tr = e.target.closest('tr[data-site]');
+        if (!tr) return;
+        var sName = tr.dataset.site;
+        if (!sName) return;
+        if (RF_EST.selectedDailySite === sName) {
+          RF_EST.selectedDailySite = '';
+          tbodyClick.innerHTML = est_renderSiteTableRows(REV_EST.lastSiteList || sortedSiteList);
+          est_renderSiteDailyPanel('', false);
+        } else {
+          RF_EST.selectedDailySite = sName;
+          tbodyClick.innerHTML = est_renderSiteTableRows(REV_EST.lastSiteList || sortedSiteList);
+          est_renderSiteDailyPanel(sName, true);
+        }
+      });
+    }
+  }
+  var tblExpDailyBtn = document.getElementById('estTableDailyXlsxBtn');
+  if (tblExpDailyBtn) {
+    tblExpDailyBtn.addEventListener('click', function(){
+      openEstDailyExportModal(RF_EST.selectedDailySite || 'ALL');
+    });
+  }
+  if (RF_EST.selectedDailySite) {
+    est_renderSiteDailyPanel(RF_EST.selectedDailySite, false);
   }
 
   // Bind sort toggle Khối 3
@@ -15410,14 +16014,16 @@ var QLK = (function(){
       dHuy = D.meta.d_huy;
     }
 
-    // 2) Tìm max pstng_date trong Quản lý kho (d_kho)
-    if (D && D.tx && D.tx.length) {
-      for (var j = 0; j < D.tx.length; j++) {
-        var t = D.tx[j];
-        if (!t.pstng_date) continue;
+    // 2) Tìm max date trong Quản lý kho (d_kho)
+    var txArr = (D && (D.transactions || D.tx)) || [];
+    if (txArr.length) {
+      for (var j = 0; j < txArr.length; j++) {
+        var t = txArr[j];
+        var td = t.date || t.pstng_date || t.posting_date;
+        if (!td) continue;
         if (hasSiteFilter && !siteMatchesTab(t)) continue;
-        if (!dKho || t.pstng_date > dKho) {
-          dKho = t.pstng_date;
+        if (!dKho || td > dKho) {
+          dKho = td;
         }
       }
     }
@@ -15900,9 +16506,12 @@ var QLK = (function(){
         '<div id="qlkAlerts"></div>'+
       '</div>'+
     '</div>'+
-    '<div class="card"><div class="card-t"><h3>'+svg(IC.grid)+' Tồn kho &amp; giao dịch theo mã NVL</h3>'+
-      '<button class="btn btn-out" id="qlkCsvBtn">⬇ Xuất CSV</button></div>'+
-      '<div class="qlk-note" style="margin-top:0;margin-bottom:10px">Chỉ hiển thị các nguyên vật liệu có phát sinh chứng từ xuất nhập trong 1 tháng gần nhất (hoặc theo phạm vi ngày bộ lọc). Bấm vào một dòng để xem chi tiết toàn bộ chứng từ giao dịch của mã đó.</div>'+
+    '<div class="card"><div class="card-t" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px"><h3>'+svg(IC.grid)+' Tồn kho &amp; giao dịch theo mã NVL</h3>'+
+      '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">'+
+        '<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#475569;cursor:pointer;user-select:none" title="Bật để hiển thị toàn bộ chứng từ MB51 (gồm lệnh SX 261/262 &amp; chuyển kho nội bộ); bỏ chọn để đồng bộ theo quy tắc KPI Cards"><input type="checkbox" id="qlkInclude261Toggle" checked> Bao gồm lệnh SX (261/262) &amp; chuyển kho</label>'+
+        '<button class="btn btn-out" id="qlkCsvBtn">⬇ Xuất CSV</button>'+
+      '</div></div>'+
+      '<div class="qlk-note" id="qlkStockNote" style="margin-top:0;margin-bottom:10px">Đang hiển thị toàn bộ chứng từ MB51 gốc (bao gồm lệnh SX 261/262 &amp; chuyển kho nội bộ). Công thức: Tồn cuối = Tồn đầu + Nhập − Xuất. Chỉ hiển thị các nguyên vật liệu có phát sinh chứng từ xuất nhập trong 1 tháng gần nhất (hoặc theo phạm vi ngày bộ lọc). Bấm vào một dòng để xem chi tiết chứng từ.</div>'+
       '<div class="qlk-scroll" id="qlkStockBox"></div></div>'+
     '<div class="card qlk-mb" id="qlkHuySection" style="margin-top:16px">'+
       '<div class="card-t" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">'+
@@ -15985,15 +16594,29 @@ var QLK = (function(){
     var typeVals = (D.types || []).slice();
 
     bindChecklist('qlkSite', 'sites', 'Tất cả site (' + siteVals.length + ' site)', 'site', siteVals, null, function(){
-      userChangedDateRange = false;
-      var dm = calcDMaxForSite(f.sites);
-      if (dm.defaultFrom && dm.defaultTo) {
-        f.from = dm.defaultFrom;
-        f.to = dm.defaultTo;
-        var fromInput = document.getElementById('qlkFrom');
-        var toInput = document.getElementById('qlkTo');
-        if (fromInput) fromInput.value = f.from;
-        if (toInput) toInput.value = f.to;
+      if (!userChangedDateRange) {
+        var dm = calcDMaxForSite(f.sites);
+        var dateChanged = false;
+        if (dm.defaultFrom && dm.defaultTo) {
+          if (f.from !== dm.defaultFrom || f.to !== dm.defaultTo) {
+            dateChanged = true;
+          }
+          f.from = dm.defaultFrom;
+          f.to = dm.defaultTo;
+          var fromInput = document.getElementById('qlkFrom');
+          var toInput = document.getElementById('qlkTo');
+          if (fromInput) fromInput.value = f.from;
+          if (toInput) toInput.value = f.to;
+        }
+        var loadedFrom = (D && D.meta && (D.meta.loaded_from || D.meta.period_from)) || '';
+        var loadedTo = (D && D.meta && (D.meta.loaded_to || D.meta.period_to)) || '';
+        if (dateChanged || (f.from && loadedFrom && f.from !== loadedFrom) || (f.to && loadedTo && f.to !== loadedTo)) {
+          if (D) {
+            D._detailCache = {};
+            D._detailLoading = {};
+          }
+          load({ from: f.from, to: f.to });
+        }
       }
       loadMb51Disposal({ from: f.from, to: f.to });
     });
@@ -16033,12 +16656,27 @@ var QLK = (function(){
     });
 
     document.getElementById('qlkCsvBtn').addEventListener('click', exportCsv);
+    var inc261El = document.getElementById('qlkInclude261Toggle');
+    if (inc261El) {
+      inc261El.checked = includeProdAndTransfer;
+      inc261El.addEventListener('change', function(){
+        includeProdAndTransfer = !!this.checked;
+        var noteEl = document.getElementById('qlkStockNote');
+        if (noteEl) {
+          noteEl.textContent = includeProdAndTransfer
+            ? 'Đang hiển thị toàn bộ chứng từ MB51 gốc (bao gồm lệnh SX 261/262 & chuyển kho nội bộ). Công thức: Tồn cuối = Tồn đầu + Nhập − Xuất. Bấm vào một dòng để xem chi tiết chứng từ.'
+            : 'Đang đồng bộ theo quy tắc KPI (loại trừ lệnh SX 261/262 & chuyển kho nội bộ). Công thức: Tồn cuối = Tồn đầu + Nhập − Xuất. Bấm vào một dòng để xem chi tiết chứng từ.';
+        }
+        var F = filtered();
+        renderStock(F.items, F.tx);
+      });
+    }
     document.getElementById('qlkStockBox').addEventListener('click', function(e){
       var th = e.target.closest('th.srt');
       if (th) {
         var k = th.dataset.k;
         if (sort.key === k) sort.dir *= -1; else { sort.key = k; sort.dir = -1; }
-        var F = filtered(); renderStock(F.items, F.tx); return;
+        renderStock(null, null, true); return;
       }
       var tr = e.target.closest('tr[data-code]');
       if (tr) openArticleModal(tr.dataset.code);
@@ -16200,19 +16838,84 @@ var QLK = (function(){
       return true;
     });
 
-    // 2) Lọc items (tồn kho tổng hợp):
-    var it = D.items.filter(function(x){
-      if (f.sites.length && f.sites.indexOf(x.site_name || '') < 0 && f.sites.indexOf(x.site || '') < 0) return false;
-      if (f.cats.length && f.cats.indexOf(x.category) < 0) return false;
+    // 2) Lọc items (tồn kho tổng hợp) — tính chính xác theo f.slocs bằng sloc_breakdown khi có lọc kho con:
+    var daysInPeriod = (D && D.meta && D.meta.days_in_period) ? Math.max(1, D.meta.days_in_period) : 1;
+    var hasSlocFilter = f.slocs && f.slocs.length > 0;
+    var it = [];
+    D.items.forEach(function(x){
+      if (f.sites.length && f.sites.indexOf(x.site_name || '') < 0 && f.sites.indexOf(x.site || '') < 0) return;
+      if (f.cats.length && f.cats.indexOf(x.category) < 0) return;
       if (f.types.length) {
         var xTypes = x.types || (x.type ? [x.type] : []);
-        if (!xTypes.some(function(tp){ return f.types.indexOf(tp) >= 0; })) return false;
+        if (!xTypes.some(function(tp){ return f.types.indexOf(tp) >= 0; })) return;
       }
-      if (f.slocs.length) {
+      if (!hasSlocFilter) {
+        it.push(x);
+        return;
+      }
+      var bd = x.sloc_breakdown;
+      if (bd && typeof bd === 'object') {
+        var sb = 0, sbv = 0, r = 0, rv = 0, iss = 0, ia = 0, iv = 0, dc = 0;
+        var ksb = 0, ksbv = 0, kr = 0, krv = 0, ki = 0, kia = 0, kiv = 0, kdc = 0;
+        var matchedSlocs = [];
+        f.slocs.forEach(function(sl){
+          var b = bd[sl];
+          if (!b) return;
+          matchedSlocs.push(sl);
+          sb += (b.sb || 0); sbv += (b.sbv || 0);
+          r += (b.r || 0); rv += (b.rv || 0);
+          iss += (b.i || 0); ia += (b.ia || 0); iv += (b.iv || 0);
+          dc += (b.dc || 0);
+          ksb += (b.ksb || 0); ksbv += (b.ksbv || 0);
+          kr += (b.kr || 0); krv += (b.krv || 0);
+          ki += (b.ki || 0); kia += (b.kia || 0); kiv += (b.kiv || 0);
+          kdc += (b.kdc || 0);
+        });
+        if (!matchedSlocs.length || (dc === 0 && r === 0 && ia === 0)) return;
+        var price = x.price || (r > 0 ? Math.round(rv / r) : (ia > 0 ? Math.round(iv / ia) : 0));
+        var sbVal = sbv !== 0 ? sbv : Math.round(sb * price);
+        var se = sb + r - ia;
+        var sev = sbVal + rv - iv;
+        var ksbVal = ksbv !== 0 ? ksbv : Math.round(ksb * price);
+        var kse = ksb + kr - kia;
+        var ksev = ksbVal + krv - kiv;
+        var cpd = ia > 0 ? ia / daysInPeriod : 0;
+        var dos = cpd > 0 ? Math.round((se / cpd) * 10) / 10 : null;
+        var st = 'binh_thuong';
+        if (se <= 0) st = 'het_hang';
+        else if (dos !== null && dos <= 3) st = 'sap_het';
+        else if (r === 0 && ia === 0 && se > 0) st = 'ton_dong';
+        it.push(Object.assign({}, x, {
+          slocs: matchedSlocs,
+          stock_begin: sb,
+          stock_begin_value: sbVal,
+          receipts: r,
+          receipts_value: rv,
+          issues: iss,
+          issues_abs: ia,
+          issues_value: iv,
+          stock_end: se,
+          stock_end_value: sev,
+          price: price,
+          doc_count: dc,
+          kpi_stock_begin: ksb,
+          kpi_stock_begin_value: ksbVal,
+          kpi_receipts: kr,
+          kpi_receipts_value: krv,
+          kpi_issues: ki,
+          kpi_issues_abs: kia,
+          kpi_issues_value: kiv,
+          kpi_stock_end: kse,
+          kpi_stock_end_value: ksev,
+          kpi_doc_count: kdc,
+          consumption_per_day: cpd,
+          days_of_stock: dos,
+          status: st
+        }));
+      } else {
         var xSlocs = x.slocs || [];
-        if (!xSlocs.some(function(sl){ return f.slocs.indexOf(sl) >= 0; })) return false;
+        if (xSlocs.some(function(sl){ return f.slocs.indexOf(sl) >= 0; })) it.push(x);
       }
-      return true;
     });
 
     return { items: it, tx: tx };
@@ -16623,12 +17326,31 @@ var QLK = (function(){
 
   function txCountByArticle(tx){ var m={}; tx.forEach(function(t){ m[t.article]=(m[t.article]||0)+1; }); return m; }
 
+  var includeProdAndTransfer = true;
+  var _lastStockRows = [];
+
   function consolidateItemsByCode(items, tx){
     var cnt = txCountByArticle(tx || []);
+    var daysInPeriod = (D && D.meta && D.meta.days_in_period) ? Math.max(1, D.meta.days_in_period) : 1;
+    var useKpiRule = !includeProdAndTransfer;
     var map = {};
     (items || []).forEach(function(x){
+      var xSb = useKpiRule && x.kpi_stock_begin !== undefined ? x.kpi_stock_begin : (x.stock_begin || 0);
+      var xSbv = useKpiRule && x.kpi_stock_begin_value !== undefined
+        ? x.kpi_stock_begin_value
+        : (x.stock_begin_val !== undefined ? x.stock_begin_val : (x.stock_begin_value || 0));
+      var xRec = useKpiRule && x.kpi_receipts !== undefined ? x.kpi_receipts : (x.receipts || 0);
+      var xIss = useKpiRule && x.kpi_issues !== undefined ? x.kpi_issues : (x.issues || 0);
+      var xIssAbs = useKpiRule && x.kpi_issues_abs !== undefined ? x.kpi_issues_abs : (x.issues_abs || 0);
+      var xSe = useKpiRule && x.kpi_stock_end !== undefined ? x.kpi_stock_end : (x.stock_end || 0);
+      var xSev = useKpiRule && x.kpi_stock_end_value !== undefined ? x.kpi_stock_end_value : (x.stock_end_value || 0);
+      var xRv = useKpiRule && x.kpi_receipts_value !== undefined ? x.kpi_receipts_value : (x.receipts_value || 0);
+      var xIv = useKpiRule && x.kpi_issues_value !== undefined ? x.kpi_issues_value : (x.issues_value || 0);
+      var xDc = useKpiRule && x.kpi_doc_count !== undefined ? x.kpi_doc_count : (x.doc_count || 0);
+
       var hasDoc = (x.doc_count || 0) > 0 || (x._ct || 0) > 0 || (cnt[x.code] || 0) > 0 || x.receipts !== 0 || x.issues_abs !== 0;
-      if (!hasDoc) return;
+      var hasActiveDoc = useKpiRule ? (xDc > 0 || xRec !== 0 || xIssAbs !== 0) : hasDoc;
+      if (!hasActiveDoc) return;
       var c = String(x.code || '').trim();
       if (!c) return;
       if (!map[c]) {
@@ -16639,6 +17361,7 @@ var QLK = (function(){
           category: x.category || 'Chưa phân loại',
           uom: x.uom || 'Kg',
           stock_begin: 0,
+          stock_begin_value: 0,
           receipts: 0,
           issues: 0,
           issues_abs: 0,
@@ -16647,6 +17370,8 @@ var QLK = (function(){
           receipts_value: 0,
           issues_value: 0,
           doc_count: 0,
+          price_w_num: 0,
+          price_w_den: 0,
           prices: [],
           site_names: []
         };
@@ -16661,26 +17386,39 @@ var QLK = (function(){
       if (x.uom && x.uom !== 'Kg' && target.uom === 'Kg') {
         target.uom = x.uom;
       }
-      target.stock_begin += (x.stock_begin || 0);
-      target.receipts += (x.receipts || 0);
-      target.issues += (x.issues || 0);
-      target.issues_abs += (x.issues_abs || 0);
-      target.stock_end += (x.stock_end || 0);
-      target.stock_end_value += (x.stock_end_value || 0);
-      target.receipts_value += (x.receipts_value || 0);
-      target.issues_value += (x.issues_value || 0);
-      target.doc_count += (x.doc_count || 0);
-      if (x.price) target.prices.push(x.price);
+      target.stock_begin += xSb;
+      target.stock_begin_value += xSbv;
+      target.receipts += xRec;
+      target.issues += xIss;
+      target.issues_abs += xIssAbs;
+      target.receipts_value += xRv;
+      target.issues_value += xIv;
+      target.stock_end = target.stock_begin + target.receipts - target.issues_abs;
+      target.stock_end_value = target.stock_begin_value + target.receipts_value - target.issues_value;
+      target.doc_count += xDc;
+      if (x.price) {
+        var w = Math.abs(xRec) + Math.abs(xIssAbs);
+        if (w > 0) {
+          target.price_w_num += x.price * w;
+          target.price_w_den += w;
+        }
+        target.prices.push(x.price);
+      }
       var sName = x.site_name || x.site;
       if (sName && target.site_names.indexOf(sName) < 0) target.site_names.push(sName);
     });
 
     return Object.values(map).map(function(o){
-      var price = o.prices.length
-        ? Math.round(o.prices.reduce(function(a,b){return a+b;}, 0) / o.prices.length)
-        : (o.stock_end > 0 ? Math.round(o.stock_end_value / o.stock_end) : (o.receipts > 0 ? Math.round(o.receipts_value / o.receipts) : 0));
+      var price = o.price_w_den > 0
+        ? Math.round(o.price_w_num / o.price_w_den)
+        : (o.prices.length
+          ? Math.round(o.prices.reduce(function(a,b){return a+b;}, 0) / o.prices.length)
+          : (o.stock_end > 0 ? Math.round(o.stock_end_value / o.stock_end) : (o.receipts > 0 ? Math.round(o.receipts_value / o.receipts) : 0)));
+      var consumptionPerDay = o.issues_abs > 0 ? o.issues_abs / daysInPeriod : 0;
+      var daysOfStock = consumptionPerDay > 0 ? Math.round((o.stock_end / consumptionPerDay) * 10) / 10 : null;
       var status = 'binh_thuong';
       if (o.stock_end <= 0) status = 'het_hang';
+      else if (daysOfStock !== null && daysOfStock <= 3) status = 'sap_het';
       else if (o.receipts === 0 && o.issues_abs === 0 && o.stock_end > 0) status = 'ton_dong';
 
       return {
@@ -16697,6 +17435,8 @@ var QLK = (function(){
         stock_end_value: o.stock_end_value,
         receipts_value: o.receipts_value,
         issues_value: o.issues_value,
+        consumption_per_day: consumptionPerDay,
+        days_of_stock: daysOfStock,
         status: status,
         site_names: o.site_names,
         doc_count: o.doc_count || 0,
@@ -16705,9 +17445,15 @@ var QLK = (function(){
     });
   }
 
-  function renderStock(items, tx){
-    var arr = consolidateItemsByCode(items || [], tx || []);
-    arr = arr.filter(function(x){ return ((x._ct || 0) > 0) || (x.receipts !== 0) || (x.issues_abs !== 0); });
+  function renderStock(items, tx, useCachedRows){
+    var arr;
+    if (useCachedRows && _lastStockRows.length) {
+      arr = _lastStockRows.slice();
+    } else {
+      arr = consolidateItemsByCode(items || [], tx || []);
+      arr = arr.filter(function(x){ return ((x._ct || 0) > 0) || (x.receipts !== 0) || (x.issues_abs !== 0); });
+      _lastStockRows = arr.slice();
+    }
     var cols=[{k:'code',t:'Mã'},{k:'name',t:'Tên'},{k:'category',t:'Nhóm hàng'},{k:'uom',t:'ĐVT'},
       {k:'stock_begin',t:'Tồn đầu',r:1},{k:'receipts',t:'Nhập',r:1},{k:'issues_abs',t:'Xuất',r:1},
       {k:'stock_end',t:'Tồn cuối',r:1},{k:'price',t:'Đơn giá',r:1},{k:'stock_end_value',t:'Giá trị tồn',r:1},
@@ -16716,15 +17462,22 @@ var QLK = (function(){
       var key=(sort.key==='ct')?'_ct':sort.key; var va=a[key],vb=b[key];
       if(typeof va==='string') return sort.dir*String(va).localeCompare(String(vb),'vi'); return sort.dir*((va||0)-(vb||0));
     });
-    var h='<table class="qlk-tbl qlk-clk"><thead><tr>';
-    cols.forEach(function(c){ var ar=(sort.key===c.k)?(sort.dir<0?' ▼':' ▲'):''; h+='<th class="srt'+(c.r?' r':'')+'" data-k="'+c.k+'">'+c.t+ar+'</th>'; });
-    h+='</tr></thead><tbody>';
-    arr.forEach(function(x){ h+='<tr data-code="'+esc(x.code)+'" title="Bấm để xem chi tiết chứng từ">'+
-      '<td><b style="color:var(--brand)">'+esc(x.code)+'</b></td><td style="font-weight:500">'+esc(x.name)+'</td><td>'+esc(x.category)+'</td><td>'+esc(x.uom)+'</td>'+
-      '<td class="r">'+n1(x.stock_begin)+'</td><td class="r qlk-pos">'+n1(x.receipts)+'</td><td class="r qlk-neg">'+n1(x.issues_abs)+'</td>'+
-      '<td class="r">'+n1(x.stock_end)+'</td><td class="r">'+n0(x.price)+'</td><td class="r">'+money(x.stock_end_value)+'</td>'+
-      '<td class="r">'+n0(x._ct)+'</td><td>'+badge(x.status)+'</td></tr>'; });
-    h+='</tbody></table>'; document.getElementById('qlkStockBox').innerHTML=arr.length?h:'<div class="qlk-empty">Không có mã khớp bộ lọc</div>';
+    var parts=['<table class="qlk-tbl qlk-clk"><thead><tr>'];
+    cols.forEach(function(c){ var ar=(sort.key===c.k)?(sort.dir<0?' ▼':' ▲'):''; parts.push('<th class="srt'+(c.r?' r':'')+'" data-k="'+c.k+'">'+c.t+ar+'</th>'); });
+    parts.push('</tr></thead><tbody>');
+    for (var idx = 0; idx < arr.length; idx++) {
+      var x = arr[idx];
+      var negEndTip = x.stock_end < -0.001
+        ? ' style="color:#B3161C;font-weight:600" title="Tồn cuối = Tồn đầu + Nhập − Xuất. Âm do dữ liệu MB51 thiếu tồn đầu kỳ (561) hoặc phiếu xuất lệnh SX (261) không có phiếu nhập tương ứng"'
+        : '';
+      parts.push('<tr data-code="'+esc(x.code)+'" title="Bấm để xem chi tiết chứng từ">'+
+        '<td><b style="color:var(--brand)">'+esc(x.code)+'</b></td><td style="font-weight:500">'+esc(x.name)+'</td><td>'+esc(x.category)+'</td><td>'+esc(x.uom)+'</td>'+
+        '<td class="r">'+n1(x.stock_begin)+'</td><td class="r qlk-pos">'+n1(x.receipts)+'</td><td class="r qlk-neg">'+n1(x.issues_abs)+'</td>'+
+        '<td class="r"'+negEndTip+'>'+n1(x.stock_end)+'</td><td class="r">'+n0(x.price)+'</td><td class="r">'+money(x.stock_end_value)+'</td>'+
+        '<td class="r">'+n0(x._ct)+'</td><td>'+badge(x.status)+'</td></tr>');
+    }
+    parts.push('</tbody></table>');
+    document.getElementById('qlkStockBox').innerHTML=arr.length?parts.join(''):'<div class="qlk-empty">Không có mã khớp bộ lọc</div>';
   }
 
   function exportCsv(){
@@ -16782,21 +17535,29 @@ var QLK = (function(){
     if (!D._detailCache) D._detailCache = {};
     if (!D._detailLoading) D._detailLoading = {};
 
-    var cachedDocs = D._detailCache[code];
+    var uniqueSiteCodes = [];
+    matchingItems.forEach(function(x){
+      if (x.site && uniqueSiteCodes.indexOf(x.site) < 0) uniqueSiteCodes.push(x.site);
+    });
+    var singleSiteCode = uniqueSiteCodes.length === 1 ? uniqueSiteCodes[0] : '';
+    var detailKey = code + '|' + (f.from || '') + '|' + (f.to || '') + '|' + singleSiteCode;
+    var cachedDocs = D._detailCache[detailKey];
 
     // Mở modal ngay lập tức với thông tin tổng quan & KPIs
     renderArticleModalContent(code, matchingItems, cachedDocs || null);
     ov.classList.add('open');
 
     // Nếu chưa có trong cache và chưa đang tải: gọi API để lấy chứng từ chi tiết
-    if (!cachedDocs && !D._detailLoading[code]) {
-      D._detailLoading[code] = true;
-      callAPI('getWarehouseDetail', { material: code, from: f.from, to: f.to, filters: JSON.stringify({ material: code, from: f.from, to: f.to }) })
+    if (!cachedDocs && !D._detailLoading[detailKey]) {
+      D._detailLoading[detailKey] = true;
+      var detailFilterObj = { material: code, from: f.from, to: f.to };
+      if (singleSiteCode) detailFilterObj.site = singleSiteCode;
+      callAPI('getWarehouseDetail', Object.assign({}, detailFilterObj, { filters: JSON.stringify(detailFilterObj) }))
         .then(function(detailRes){
-          D._detailLoading[code] = false;
+          D._detailLoading[detailKey] = false;
           var docs = (detailRes && detailRes.transactions) ? detailRes.transactions : [];
           enrichClientReceipts(docs);
-          D._detailCache[code] = docs;
+          D._detailCache[detailKey] = docs;
           // Chỉ re-render bảng nếu modal đang mở VÀ đúng mã code này
           var curOv = document.getElementById('qlkModal');
           if (curOv && curOv.classList.contains('open') && curOv.dataset.activeCode === code) {
@@ -16804,7 +17565,7 @@ var QLK = (function(){
           }
         })
         .catch(function(err){
-          D._detailLoading[code] = false;
+          D._detailLoading[detailKey] = false;
           console.warn('getWarehouseDetail error:', err);
           var curOv = document.getElementById('qlkModal');
           if (curOv && curOv.classList.contains('open') && curOv.dataset.activeCode === code) {
@@ -16852,9 +17613,16 @@ var QLK = (function(){
       }
     }
 
-    // Tồn đầu từ matchingItems
-    var stockBegin = matchingItems.reduce(function(s, x){ return s + (x.stock_begin || 0); }, 0);
-    var stockBeginVal = matchingItems.reduce(function(s, x){ return s + (x.stock_begin_val !== undefined ? x.stock_begin_val : (x.stock_begin_value || 0)); }, 0);
+    // Tồn đầu từ matchingItems (đồng bộ theo chế độ KPI / full MB51 của bảng)
+    var useKpiRule = !includeProdAndTransfer;
+    var stockBegin = matchingItems.reduce(function(s, x){
+      return s + (useKpiRule && x.kpi_stock_begin !== undefined ? x.kpi_stock_begin : (x.stock_begin || 0));
+    }, 0);
+    var stockBeginVal = matchingItems.reduce(function(s, x){
+      return s + (useKpiRule && x.kpi_stock_begin_value !== undefined
+        ? x.kpi_stock_begin_value
+        : (x.stock_begin_val !== undefined ? x.stock_begin_val : (x.stock_begin_value || 0)));
+    }, 0);
 
     var recQty = 0, recVal = 0, issQty = 0, issVal = 0;
     var hasEstimatedReceipt = false;
@@ -16868,6 +17636,7 @@ var QLK = (function(){
         if (f.to && t.date && t.date > f.to) return false;
         if (f.sites && f.sites.length && f.sites.indexOf(t.site_name || '') < 0 && f.sites.indexOf(t.site || '') < 0) return false;
         if (f.slocs && f.slocs.length && f.slocs.indexOf(t.sloc) < 0) return false;
+        if (useKpiRule && (isProductionOrderIssue(t.mov_type || t.mvt) || isTransferMovement(t.mov_type || t.mvt))) return false;
         return true;
       }).sort(function(a,b){ return (a.date || '') < (b.date || '') ? -1 : ((a.date || '') > (b.date || '') ? 1 : 0); });
 
@@ -16883,10 +17652,10 @@ var QLK = (function(){
       });
     } else {
       // Khi đang tải hoặc chưa có artDocs: lấy tổng hợp từ matchingItems
-      recQty = matchingItems.reduce(function(s, x){ return s + (x.receipts || 0); }, 0);
-      recVal = matchingItems.reduce(function(s, x){ return s + (x.receipts_value || 0); }, 0);
-      issQty = matchingItems.reduce(function(s, x){ return s + (x.issues_abs || 0); }, 0);
-      issVal = matchingItems.reduce(function(s, x){ return s + (x.issues_value || 0); }, 0);
+      recQty = matchingItems.reduce(function(s, x){ return s + (useKpiRule && x.kpi_receipts !== undefined ? x.kpi_receipts : (x.receipts || 0)); }, 0);
+      recVal = matchingItems.reduce(function(s, x){ return s + (useKpiRule && x.kpi_receipts_value !== undefined ? x.kpi_receipts_value : (x.receipts_value || 0)); }, 0);
+      issQty = matchingItems.reduce(function(s, x){ return s + (useKpiRule && x.kpi_issues_abs !== undefined ? x.kpi_issues_abs : (x.issues_abs || 0)); }, 0);
+      issVal = matchingItems.reduce(function(s, x){ return s + (useKpiRule && x.kpi_issues_value !== undefined ? x.kpi_issues_value : (x.issues_value || 0)); }, 0);
     }
 
     var endFromTrans = stockBegin + recQty - issQty;
@@ -16983,7 +17752,11 @@ var QLK = (function(){
     var retryBtn = document.getElementById('qlkRetryDetailBtn');
     if (retryBtn) {
       retryBtn.addEventListener('click', function(){
-        if (D && D._detailLoading) delete D._detailLoading[code];
+        if (D && D._detailLoading) {
+          Object.keys(D._detailLoading).forEach(function(k){
+            if (k === code || k.indexOf(code + '|') === 0) delete D._detailLoading[k];
+          });
+        }
         openArticleModal(code);
       });
     }
@@ -17776,14 +18549,24 @@ initTooltip();
   document.getElementById('sbLogoImg').src = 'logo_akitchen_2-removebg-preview.png';
 })();
 
-// Sync live status vào sidebar footer
+// Sync live status vào sidebar footer (đưa thời gian xuống hàng 2 cho cân đối)
 var origSetLive = setLive;
 setLive = function(ok, txt){
   origSetLive(ok, txt);
   var d2 = document.getElementById('liveDot2');
   var t2 = document.getElementById('liveTxt2');
   if (d2) d2.classList.toggle('off', !ok);
-  if (t2) t2.textContent = txt;
+  if (t2) {
+    var s = String(txt || '');
+    var idx = s.indexOf(' lúc ');
+    if (idx >= 0) {
+      var labelPart = s.slice(0, idx + 4);
+      var timePart = s.slice(idx + 5).trim();
+      t2.innerHTML = esc(labelPart) + '<span style="display:block;font-weight:700;color:var(--text);margin-top:1px;">' + esc(timePart) + '</span>';
+    } else {
+      t2.textContent = s;
+    }
+  }
 };
 
 bindFilters();
@@ -18146,3 +18929,41 @@ document.addEventListener('click', function(e) {
     openBomModal(code, name, price);
   }
 });
+
+// Nút thu gọn / mở rộng thanh filter (áp dụng cho tất cả các tab)
+(function initFbarCollapseToggles() {
+  var fbars = document.querySelectorAll('.fbar');
+  fbars.forEach(function(fb) {
+    if (fb.querySelector('.fbar-collapse-btn')) return;
+
+    var bar = document.createElement('div');
+    bar.className = 'fbar-collapsed-bar';
+    bar.innerHTML = '<span>Bộ lọc đang thu gọn</span>';
+
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'fbar-collapse-btn';
+    btn.title = 'Thu gọn / mở rộng thanh bộ lọc để tăng không gian xem nội dung';
+    btn.innerHTML = '▲ Thu gọn lọc';
+
+    var syncBtn = function() {
+      var collapsed = fb.classList.contains('fbar-collapsed');
+      if (collapsed) {
+        btn.innerHTML = '▼ Mở bộ lọc';
+        if (btn.parentNode !== bar) bar.appendChild(btn);
+      } else {
+        btn.innerHTML = '▲ Thu gọn lọc';
+        if (btn.parentNode !== fb) fb.appendChild(btn);
+      }
+    };
+
+    btn.addEventListener('click', function() {
+      fb.classList.toggle('fbar-collapsed');
+      syncBtn();
+    });
+
+    fb.appendChild(bar);
+    fb.appendChild(btn);
+    syncBtn();
+  });
+})();

@@ -106,10 +106,21 @@ export async function withCache(cacheKey, ttlMs, fn) {
  * Lấy toàn bộ bản ghi vượt giới hạn mặc định 1000 dòng của Supabase PostgREST
  * Hỗ trợ lọc theo khoảng ngày trực tiếp trên database để tối ưu hiệu năng
  */
-async function fetchAllRows(table, select = "*", orderCol = null, fromDate = null, toDate = null, dateCol = null) {
-  const cacheKey = `fetchAllRows:${table}:${select}:${orderCol || ""}:${fromDate || ""}:${toDate || ""}:${dateCol || ""}`;
+async function fetchAllRows(table, select = "*", orderCol = null, fromDate = null, toDate = null, dateCol = null, extraFilters = null) {
+  const extraKey = extraFilters ? JSON.stringify(extraFilters) : "";
+  const cacheKey = `fetchAllRows:${table}:${select}:${orderCol || ""}:${fromDate || ""}:${toDate || ""}:${dateCol || ""}:${extraKey}`;
   return withCache(cacheKey, 180000, async () => {
-    let countQ = supabase.from(table).select("*", { count: "exact", head: true });
+    const applyExtra = (q) => {
+      if (!extraFilters) return q;
+      if (extraFilters.site) q = q.eq("site", extraFilters.site);
+      else if (Array.isArray(extraFilters.sites) && extraFilters.sites.length === 1) q = q.eq("site", extraFilters.sites[0]);
+      else if (Array.isArray(extraFilters.sites) && extraFilters.sites.length > 1) q = q.in("site", extraFilters.sites);
+      if (Array.isArray(extraFilters.slocs) && extraFilters.slocs.length === 1) q = q.eq("stor_loc", extraFilters.slocs[0]);
+      else if (Array.isArray(extraFilters.slocs) && extraFilters.slocs.length > 1) q = q.in("stor_loc", extraFilters.slocs);
+      return q;
+    };
+
+    let countQ = applyExtra(supabase.from(table).select("*", { count: "exact", head: true }));
     if (fromDate && dateCol) countQ = countQ.gte(dateCol, fromDate);
     if (toDate && dateCol) countQ = countQ.lte(dateCol, toDate);
     const { count, error } = await countQ;
@@ -118,7 +129,7 @@ async function fetchAllRows(table, select = "*", orderCol = null, fromDate = nul
 
     const step = 1000;
     if (count <= step) {
-      let q = supabase.from(table).select(select).range(0, count - 1);
+      let q = applyExtra(supabase.from(table).select(select).range(0, count - 1));
       if (orderCol) q = q.order(orderCol, { ascending: true });
       if (table === "mb51_material_docs") {
         q = q.order("mat_doc", { ascending: true }).order("doc_item", { ascending: true });
@@ -130,16 +141,16 @@ async function fetchAllRows(table, select = "*", orderCol = null, fromDate = nul
       return data || [];
     }
 
-    // Chunked parallel pagination (concurrency of 5 to avoid connection pool exhaustion)
+    // Chunked parallel pagination (concurrency of 8 for faster multi-page loads)
     const pages = Math.ceil(count / step);
     const all = [];
-    const CONCURRENCY = 5;
+    const CONCURRENCY = 8;
     for (let i = 0; i < pages; i += CONCURRENCY) {
       const chunkPromises = [];
       for (let j = i; j < Math.min(i + CONCURRENCY, pages); j++) {
         const from = j * step;
         const to = Math.min(from + step - 1, count - 1);
-        let q = supabase.from(table).select(select).range(from, to);
+        let q = applyExtra(supabase.from(table).select(select).range(from, to));
         if (orderCol) q = q.order(orderCol, { ascending: true });
         if (table === "mb51_material_docs") {
           q = q.order("mat_doc", { ascending: true }).order("doc_item", { ascending: true });
@@ -2055,15 +2066,30 @@ export async function getWarehouseDashboardData(filtersParam) {
     filters = filtersParam;
   }
 
-  // 1. Xác định ngày mới nhất từ mb51_material_docs
-  const [latestDateRow, latestMbRow] = await Promise.all([
-    supabase.from("mb51_material_docs").select("posting_date").order("posting_date", { ascending: false }).limit(1).maybeSingle(),
-    supabase.from("mb51_material_docs").select("posting_date").eq("mov_type", "551").order("posting_date", { ascending: false }).limit(1).maybeSingle()
-  ]);
+  const normSite = filters.site ? String(filters.site).trim() : "";
+  const normSites = Array.isArray(filters.sites)
+    ? filters.sites.map(s => String(s || "").trim()).filter(Boolean).sort()
+    : [];
+  const normSlocs = Array.isArray(filters.slocs)
+    ? filters.slocs.map(s => String(s || "").trim().toUpperCase()).filter(Boolean).sort()
+    : (filters.sloc ? [String(filters.sloc).trim().toUpperCase()] : []);
 
-  const dKho = latestDateRow?.data?.posting_date || "2026-11-02";
-  const dHuy = latestMbRow?.data?.posting_date || "";
-  const dMax = (dHuy && dHuy > dKho) ? dHuy : dKho;
+  const cacheKey = `getWarehouseDashboardData:${filters.from || ""}:${filters.to || ""}:${filters.all ? 1 : 0}:${filters.include_dormant ? 1 : 0}:${normSite}:${normSites.join(",")}:${normSlocs.join(",")}`;
+  return withCache(cacheKey, 180000, () => _getWarehouseDashboardData(filters, normSite, normSites, normSlocs));
+}
+
+async function _getWarehouseDashboardData(filters, normSite, normSites, normSlocs) {
+  // 1. Xác định ngày mới nhất từ mb51_material_docs (cache 3 phút để tránh 2 round-trip mỗi lần lọc)
+  const { dKho, dHuy, dMax } = await withCache("mb51_latest_dates", 180000, async () => {
+    const [latestDateRow, latestMbRow] = await Promise.all([
+      supabase.from("mb51_material_docs").select("posting_date").order("posting_date", { ascending: false }).limit(1).maybeSingle(),
+      supabase.from("mb51_material_docs").select("posting_date").eq("mov_type", "551").order("posting_date", { ascending: false }).limit(1).maybeSingle()
+    ]);
+    const kho = latestDateRow?.data?.posting_date || "2026-11-02";
+    const huy = latestMbRow?.data?.posting_date || "";
+    const max = (huy && huy > kho) ? huy : kho;
+    return { dKho: kho, dHuy: huy, dMax: max };
+  });
 
   // Mặc định: 1 tháng tính từ D_max (D_max - 1 tháng)
   function calcMinusOneMonth(dStr) {
@@ -2101,15 +2127,30 @@ export async function getWarehouseDashboardData(filtersParam) {
     reqTo = defaultTo;
   }
 
-  const selectCols = "mat_doc,mat_doc_year,doc_item,posting_date,entry_date,site,site_name,stor_loc,material,material_desc,nganh_hang,nhom_hang,mov_type,mov_text_sap,mov_text_vi,transaction_type,quantity,entry_unit,amount_lc,order_no,doc_header_text";
+  // Đẩy filter site / slocs xuống DB khi là mã site hợp lệ để giảm mạnh số dòng tải
+  const isSiteCode = (v) => /^[A-Z0-9_-]{2,12}$/i.test(v);
+  const dbExtraFilters = {};
+  if (normSite && isSiteCode(normSite)) {
+    dbExtraFilters.site = normSite;
+  } else if (normSites.length > 0 && normSites.every(isSiteCode)) {
+    dbExtraFilters.sites = normSites;
+  }
+  if (normSlocs.length > 0) {
+    dbExtraFilters.slocs = normSlocs;
+  }
+  const hasDbExtra = Object.keys(dbExtraFilters).length > 0;
+
+  // Chỉ select đúng 13 cột cần dùng (~40% nhẹ hơn so với 21 cột)
+  const selectCols = "posting_date,site,site_name,stor_loc,material,material_desc,nganh_hang,nhom_hang,mov_type,mov_text_vi,quantity,entry_unit,amount_lc";
+  const priorSelectCols = "material,material_desc,quantity,amount_lc,site,stor_loc,mov_type,posting_date,entry_unit,nhom_hang";
 
   const fetchPromises = [
-    fetchAllRows("mb51_material_docs", selectCols, "posting_date", reqFrom || null, reqTo || null, "posting_date")
+    fetchAllRows("mb51_material_docs", selectCols, "posting_date", reqFrom || null, reqTo || null, "posting_date", hasDbExtra ? dbExtraFilters : null)
   ];
-  if (reqFrom && reqFrom > "2026-09-01") {
+  if (reqFrom) {
     const priorTo = getDayBefore(reqFrom);
     fetchPromises.push(
-      fetchAllRows("mb51_material_docs", "material,material_desc,quantity,amount_lc,site,stor_loc,mov_type,posting_date", "posting_date", null, priorTo, "posting_date")
+      fetchAllRows("mb51_material_docs", priorSelectCols, "posting_date", null, priorTo, "posting_date", hasDbExtra ? dbExtraFilters : null)
     );
   }
 
@@ -2119,6 +2160,7 @@ export async function getWarehouseDashboardData(filtersParam) {
   const stockBeginValueMap = {};
   const kpiStockBeginMap = {};
   const kpiStockBeginValueMap = {};
+  const slocBeginMap = {};
   const priceMap = {};
   const matDescMap = {};
   const matUomMap = {};
@@ -2135,15 +2177,40 @@ export async function getWarehouseDashboardData(filtersParam) {
     if (cat && !matCatMap[k]) matCatMap[k] = cat;
   };
 
-  // 1. Xử lý tồn đầu kỳ từ priorRows (các chứng từ trước fromDate)
-  priorRows.forEach(r => {
+  const transactions = [];
+  periodRows.forEach(r => {
+    registerMatMeta(r.material, r.material_desc, r.entry_unit, r.nhom_hang || r.nganh_hang);
+    const t = mapMb51RowToLegacyStockTx(r);
+    transactions.push(t);
+  });
+
+  // Áp dụng đơn giá tham chiếu từ dòng xuất cho các dòng nhập có amount_lc = 0
+  // - Trong kỳ: ưu tiên giá xuất trong kỳ, fallback về priorRows
+  enrichTransactionsWithEffectiveReceiptPrices(transactions, priorRows);
+
+  // - Trước kỳ (priorRows): clone nông để không mutate cache của fetchAllRows, rồi enrich các dòng nhập amount_lc = 0
+  const enrichedPriorRows = priorRows.length ? priorRows.map(r => ({ ...r })) : [];
+  if (enrichedPriorRows.length) {
+    enrichTransactionsWithEffectiveReceiptPrices(enrichedPriorRows, transactions);
+  }
+
+  const ensureSlocBucket = (container, sloc) => {
+    if (!container[sloc]) {
+      container[sloc] = { sb: 0, sbv: 0, r: 0, rv: 0, i: 0, ia: 0, iv: 0, dc: 0, ksb: 0, ksbv: 0, kr: 0, krv: 0, ki: 0, kia: 0, kiv: 0, kdc: 0 };
+    }
+    return container[sloc];
+  };
+
+  // 1. Xử lý tồn đầu kỳ từ enrichedPriorRows (các chứng từ trước fromDate)
+  enrichedPriorRows.forEach(r => {
     registerMatMeta(r.material, r.material_desc, r.entry_unit, r.nhom_hang);
     if (r.posting_date && r.posting_date >= reqFrom) return;
     const artKey = String(r.material || "").trim();
     const cleanMvt = String(r.mov_type || "").trim().toUpperCase();
+    const slocKey = String(r.stor_loc || "KL01").trim().toUpperCase();
 
     let q = Number(r.quantity || 0);
-    let amt = Number(r.amount_lc || 0);
+    let amt = Number(r.amount_lc_effective !== undefined ? r.amount_lc_effective : (r.amount_lc || 0));
 
     // Cập nhật đơn giá tham chiếu từ các dòng có giá trị thực
     const qtyAbs = Math.abs(q);
@@ -2166,26 +2233,23 @@ export async function getWarehouseDashboardData(filtersParam) {
     stockBeginMap[key] = (stockBeginMap[key] || 0) + q;
     stockBeginValueMap[key] = (stockBeginValueMap[key] || 0) + amt;
 
+    if (!slocBeginMap[key]) slocBeginMap[key] = {};
+    const sbBucket = ensureSlocBucket(slocBeginMap[key], slocKey);
+    sbBucket.sb += q;
+    sbBucket.sbv += amt;
+
     // Rule cũ cho KPI cards & charts: loại trừ 261, 262 và chuyển kho nội bộ
     if (!isProductionOrderIssue(cleanMvt) && !isTransferMovement(cleanMvt)) {
       kpiStockBeginMap[key] = (kpiStockBeginMap[key] || 0) + q;
       kpiStockBeginValueMap[key] = (kpiStockBeginValueMap[key] || 0) + amt;
+      sbBucket.ksb += q;
+      sbBucket.ksbv += amt;
     }
   });
 
   const slocSet = new Set(), catSet = new Set(), siteNameSet = new Set();
   const typeSet = new Set(["Thành phẩm", "Bán thành phẩm - NVL", "Khác / Chưa phân loại"]);
   const itemsMap = {};
-  const transactions = [];
-
-  periodRows.forEach(r => {
-    registerMatMeta(r.material, r.material_desc, r.entry_unit, r.nhom_hang || r.nganh_hang);
-    const t = mapMb51RowToLegacyStockTx(r);
-    transactions.push(t);
-  });
-
-  // Áp dụng đơn giá tham chiếu từ dòng xuất cho các dòng nhập có amount_lc = 0
-  enrichTransactionsWithEffectiveReceiptPrices(transactions, priorRows);
 
   transactions.forEach(t => {
     if (t.sloc) slocSet.add(t.sloc);
@@ -2202,6 +2266,12 @@ export async function getWarehouseDashboardData(filtersParam) {
 
     const itemKey = (t.site || "") + "|" + artKey;
     if (!itemsMap[itemKey]) {
+      const initialSlocBreakdown = {};
+      if (slocBeginMap[itemKey]) {
+        Object.keys(slocBeginMap[itemKey]).forEach(sl => {
+          initialSlocBreakdown[sl] = { ...slocBeginMap[itemKey][sl] };
+        });
+      }
       itemsMap[itemKey] = {
         code: artKey,
         name: matDescMap[artKey] || t.name || artKey,
@@ -2210,6 +2280,7 @@ export async function getWarehouseDashboardData(filtersParam) {
         type: t.type,
         types: new Set(t.type ? [t.type] : []),
         slocs: new Set(t.sloc ? [t.sloc] : []),
+        sloc_breakdown: initialSlocBreakdown,
         stock_begin: stockBeginMap[itemKey] || 0,
         stock_begin_val: stockBeginValueMap[itemKey] || 0,
         receipts: 0,
@@ -2224,6 +2295,7 @@ export async function getWarehouseDashboardData(filtersParam) {
         kpi_issues_abs: 0,
         kpi_receipts_val: 0,
         kpi_issues_val: 0,
+        kpi_doc_count: 0,
         doc_count: 0,
         site_name: t.site_name,
         site: t.site
@@ -2243,27 +2315,43 @@ export async function getWarehouseDashboardData(filtersParam) {
     }
     itemsMap[itemKey].doc_count = (itemsMap[itemKey].doc_count || 0) + 1;
 
+    const slocKey = String(t.sloc || "KL01").trim().toUpperCase();
+    const slBucket = ensureSlocBucket(itemsMap[itemKey].sloc_breakdown, slocKey);
+    slBucket.dc += 1;
+
     // 1. Dành riêng cho bảng Tồn kho & giao dịch theo mã NVL: quy tắc không loại bỏ bất kỳ chứng từ nào
     if (t.qty >= 0) {
       itemsMap[itemKey].receipts += t.qty;
       itemsMap[itemKey].receipts_val += Math.abs(t.value || 0);
+      slBucket.r += t.qty;
+      slBucket.rv += Math.abs(t.value || 0);
     } else {
       itemsMap[itemKey].issues += t.qty;
       itemsMap[itemKey].issues_abs += Math.abs(t.qty);
       itemsMap[itemKey].issues_val += Math.abs(t.value || 0);
+      slBucket.i += t.qty;
+      slBucket.ia += Math.abs(t.qty);
+      slBucket.iv += Math.abs(t.value || 0);
     }
 
     // 2. Dành cho KPI cards và Charts: rule cũ loại trừ lệnh sản xuất (261, 262) và chuyển kho (351, 352, 301, 311...)
     const isProdOrder = isProductionOrderIssue(t.mov_type || t.mvt);
     const isTransfer = isTransferMovement(t.mov_type || t.mvt);
     if (!isProdOrder && !isTransfer) {
+      itemsMap[itemKey].kpi_doc_count = (itemsMap[itemKey].kpi_doc_count || 0) + 1;
+      slBucket.kdc += 1;
       if (t.qty >= 0) {
         itemsMap[itemKey].kpi_receipts += t.qty;
         itemsMap[itemKey].kpi_receipts_val += Math.abs(t.value || 0);
+        slBucket.kr += t.qty;
+        slBucket.krv += Math.abs(t.value || 0);
       } else {
         itemsMap[itemKey].kpi_issues += t.qty;
         itemsMap[itemKey].kpi_issues_abs += Math.abs(t.qty);
         itemsMap[itemKey].kpi_issues_val += Math.abs(t.value || 0);
+        slBucket.ki += t.qty;
+        slBucket.kia += Math.abs(t.qty);
+        slBucket.kiv += Math.abs(t.value || 0);
       }
     }
   });
@@ -2275,6 +2363,14 @@ export async function getWarehouseDashboardData(filtersParam) {
         const parts = key.split("|");
         const site = parts[0];
         const code = parts[1];
+        const initialSlocBreakdown = {};
+        const slocKeys = [];
+        if (slocBeginMap[key]) {
+          Object.keys(slocBeginMap[key]).forEach(sl => {
+            initialSlocBreakdown[sl] = { ...slocBeginMap[key][sl] };
+            slocKeys.push(sl);
+          });
+        }
         itemsMap[key] = {
           code,
           name: matDescMap[code] || code,
@@ -2282,7 +2378,8 @@ export async function getWarehouseDashboardData(filtersParam) {
           uom: matUomMap[code] || "Kg",
           type: "Khác / Chưa phân loại",
           types: new Set(["Khác / Chưa phân loại"]),
-          slocs: new Set(),
+          slocs: new Set(slocKeys),
+          sloc_breakdown: initialSlocBreakdown,
           stock_begin: stockBeginMap[key],
           stock_begin_val: stockBeginValueMap[key] || 0,
           receipts: 0,
@@ -2344,8 +2441,10 @@ export async function getWarehouseDashboardData(filtersParam) {
     if (!maxDate || (t.date && t.date > maxDate)) maxDate = t.date;
   });
 
-  const d1 = minDate ? new Date(minDate) : new Date();
-  const d2 = maxDate ? new Date(maxDate) : new Date();
+  const effectiveFrom = reqFrom || minDate || defaultFrom;
+  const effectiveTo = reqTo || maxDate || defaultTo;
+  const d1 = effectiveFrom ? new Date(effectiveFrom) : new Date();
+  const d2 = effectiveTo ? new Date(effectiveTo) : new Date();
   const daysInPeriod = Math.max(1, Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24)) + 1);
 
   // CÔNG THỨC BẮT BUỘC (UNIFIED PIPELINE):
@@ -2354,7 +2453,9 @@ export async function getWarehouseDashboardData(filtersParam) {
   const items = Object.values(itemsMap)
     .filter(it => filters.include_dormant || (it.doc_count || 0) > 0 || it.receipts !== 0 || it.issues_abs !== 0)
     .map(it => {
-    const price = priceMap[it.code] || (it.receipts_abs > 0 ? Math.round(it.receipts_val / it.receipts_abs) : 0);
+    const price = priceMap[it.code]
+      || (it.receipts > 0 ? Math.round(it.receipts_val / it.receipts) : 0)
+      || (it.issues_abs > 0 ? Math.round(it.issues_val / it.issues_abs) : 0);
     const stockBegin = it.stock_begin;
     const stockBeginValue = (it.stock_begin_val !== undefined && it.stock_begin_val !== 0)
       ? it.stock_begin_val
@@ -2414,6 +2515,7 @@ export async function getWarehouseDashboardData(filtersParam) {
       kpi_stock_begin_value: kpiStockBeginValue,
       kpi_stock_end: kpiStockEnd,
       kpi_stock_end_value: kpiStockEndValue,
+      kpi_doc_count: it.kpi_doc_count || 0,
       consumption_per_day: consumptionPerDay,
       days_of_stock: daysOfStock,
       status,
@@ -2424,6 +2526,7 @@ export async function getWarehouseDashboardData(filtersParam) {
       type: it.type || "Khác / Chưa phân loại",
       types: Array.from(it.types || []),
       slocs: Array.from(it.slocs || []),
+      sloc_breakdown: it.sloc_breakdown || {},
       site_name: it.site_name,
       site: it.site
     };
@@ -2488,39 +2591,42 @@ export async function getWarehouseDashboardData(filtersParam) {
 }
 
 export async function getWarehouseSummary(filtersParam) {
-  const full = await getWarehouseDashboardData(filtersParam);
-  // Summarize transactions to date/sloc/mvt/site
-  const aggTx = new Map();
-  (full.transactions || []).forEach(t => {
-    const k = `${t.date}|${t.sloc}|${t.mvt}|${t.site}`;
-    let item = aggTx.get(k);
-    if (!item) {
-      item = {
-        date: t.date,
-        sloc: t.sloc,
-        mvt: t.mvt,
-        mvt_label: t.mvt_label,
-        site: t.site,
-        site_name: t.site_name,
-        category: t.category,
-        type: t.type,
-        qty: 0,
-        value: 0,
-        count: 0
-      };
-      aggTx.set(k, item);
-    }
-    item.qty += (t.qty || 0);
-    item.value += (t.value || 0);
-    item.count++;
-  });
+  const keyStr = typeof filtersParam === "string" ? filtersParam : JSON.stringify(filtersParam || {});
+  return withCache(`getWarehouseSummary:${keyStr}`, 180000, async () => {
+    const full = await getWarehouseDashboardData(filtersParam);
+    // Summarize transactions to date/sloc/mvt/site
+    const aggTx = new Map();
+    (full.transactions || []).forEach(t => {
+      const k = `${t.date}|${t.sloc}|${t.mvt}|${t.site}`;
+      let item = aggTx.get(k);
+      if (!item) {
+        item = {
+          date: t.date,
+          sloc: t.sloc,
+          mvt: t.mvt,
+          mvt_label: t.mvt_label,
+          site: t.site,
+          site_name: t.site_name,
+          category: t.category,
+          type: t.type,
+          qty: 0,
+          value: 0,
+          count: 0
+        };
+        aggTx.set(k, item);
+      }
+      item.qty += (t.qty || 0);
+      item.value += (t.value || 0);
+      item.count++;
+    });
 
-  return {
-    ...full,
-    isSummary: true,
-    totalTransactions: full.transactions ? full.transactions.length : 0,
-    transactions: Array.from(aggTx.values())
-  };
+    return {
+      ...full,
+      isSummary: true,
+      totalTransactions: full.transactions ? full.transactions.length : 0,
+      transactions: Array.from(aggTx.values())
+    };
+  });
 }
 
 export async function getWarehouseDetail(filtersParam) {
@@ -2541,15 +2647,42 @@ export async function getWarehouseDetail(filtersParam) {
     return { success: true, material: "", transactions: [] };
   }
 
-  let q = supabase.from("mb51_material_docs").select("*").eq("material", matCode);
-  if (filters.from) q = q.gte("posting_date", filters.from);
-  if (filters.to) q = q.lte("posting_date", filters.to);
-  if (filters.site) q = q.eq("site", filters.site);
+  const detailCacheKey = `getWarehouseDetail:${matCode}:${filters.from || ""}:${filters.to || ""}:${filters.site || ""}`;
+  return withCache(detailCacheKey, 180000, async () => {
+    const detailCols = "mat_doc,mat_doc_year,doc_item,posting_date,entry_date,site,site_name,stor_loc,material,material_desc,nganh_hang,nhom_hang,mov_type,mov_text_sap,mov_text_vi,quantity,entry_unit,amount_lc,order_no,doc_header_text";
+    let q = supabase.from("mb51_material_docs").select(detailCols).eq("material", matCode);
+    if (filters.from) q = q.gte("posting_date", filters.from);
+    if (filters.to) q = q.lte("posting_date", filters.to);
+    if (filters.site) q = q.eq("site", filters.site);
 
-  const { data, error } = await q.order("posting_date", { ascending: true }).limit(2000);
-  if (error) throw error;
-  const docs = (data || []).map(mapMb51RowToLegacyStockTx);
-  return { success: true, material: matCode, transactions: docs };
+    const { data, error } = await q.order("posting_date", { ascending: true }).limit(2000);
+    if (error) throw error;
+    const docs = (data || []).map(mapMb51RowToLegacyStockTx);
+
+    // Áp dụng đơn giá tham chiếu từ các dòng xuất trong kỳ
+    enrichTransactionsWithEffectiveReceiptPrices(docs, []);
+
+    // Nếu vẫn còn dòng nhập amount_lc = 0 chưa có giá tham chiếu và có filters.from:
+    // chỉ khi đó mới query các dòng xuất trước kỳ của đúng mã NVL này để đồng bộ 100% với bảng ngoài
+    const hasUnpricedReceipt = docs.some(d => d.qty > 0 && (d.value === 0 || d.amount_lc === 0));
+    if (hasUnpricedReceipt && filters.from) {
+      let pq = supabase
+        .from("mb51_material_docs")
+        .select("material,site,stor_loc,mov_type,quantity,amount_lc")
+        .eq("material", matCode)
+        .lt("posting_date", filters.from)
+        .lt("quantity", 0)
+        .neq("amount_lc", 0)
+        .limit(500);
+      if (filters.site) pq = pq.eq("site", filters.site);
+      const { data: priorIssueData } = await pq;
+      if (priorIssueData && priorIssueData.length) {
+        enrichTransactionsWithEffectiveReceiptPrices(docs, priorIssueData);
+      }
+    }
+
+    return { success: true, material: matCode, transactions: docs };
+  });
 }
 
 export async function getNutritionDashboardData() {
@@ -4066,6 +4199,231 @@ export async function exportSiteDailyPivotExcel(params = {}) {
     data: base64Data,
     mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     rowCount: reportRows.length
+  };
+}
+
+export async function exportRevEstDailyExcel(params = {}) {
+  const site = String(params.site || "ALL").trim();
+  const fromDate = String(params.from || "").trim();
+  const toDate = String(params.to || "").trim();
+  const rows = Array.isArray(params.rows) ? params.rows : [];
+  const totals = params.totals || null;
+
+  const isAll = !site || site.toUpperCase() === "ALL";
+  const siteDisplay = isAll ? "Tất cả các Site" : site;
+  const fmtDmy = (d) => {
+    if (!d) return "";
+    const p = String(d).split("-");
+    return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : String(d);
+  };
+  const rangeText = (fromDate && toDate)
+    ? `${fmtDmy(fromDate)} → ${fmtDmy(toDate)}`
+    : (fromDate ? `Từ ${fmtDmy(fromDate)}` : (toDate ? `Đến ${fmtDmy(toDate)}` : "Toàn kỳ"));
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = "A.Kitchen Operations Dashboard";
+  wb.lastModifiedBy = "A.Kitchen Operations";
+  wb.created = new Date();
+  wb.modified = new Date();
+
+  const ws = wb.addWorksheet("ChiTietTheoNgay", {
+    views: [{ state: "frozen", ySplit: 4, showGridLines: true }]
+  });
+
+  const FONT_NAME = "Aptos";
+  const thinBorder = {
+    top: { style: "thin", color: { argb: "FFD8E5DE" } },
+    left: { style: "thin", color: { argb: "FFD8E5DE" } },
+    bottom: { style: "thin", color: { argb: "FFD8E5DE" } },
+    right: { style: "thin", color: { argb: "FFD8E5DE" } }
+  };
+
+  ws.columns = [
+    { key: "ngay", width: 13 },
+    { key: "site", width: 32 },
+    { key: "dt", width: 18 },
+    { key: "planDT", width: 18 },
+    { key: "pctKH", width: 14 },
+    { key: "suat", width: 14 },
+    { key: "pctKH_SL", width: 14 },
+    { key: "fc", width: 18 },
+    { key: "fc_pct", width: 11 },
+    { key: "am1", width: 18 },
+    { key: "am1_pct", width: 13 },
+    { key: "ns", width: 18 },
+    { key: "am2", width: 18 },
+    { key: "bienAM2", width: 13 },
+    { key: "nguon", width: 17 }
+  ];
+
+  // Row 1: Title
+  ws.mergeCells("A1:O1");
+  const titleCell = ws.getCell("A1");
+  titleCell.value = `BÁO CÁO CHI TIẾT DOANH THU ƯỚC TÍNH THEO NGÀY — ${siteDisplay.toUpperCase()}`;
+  titleCell.font = { name: FONT_NAME, size: 14, bold: true, color: { argb: "FF046A38" } };
+  titleCell.alignment = { vertical: "middle", horizontal: "left" };
+  ws.getRow(1).height = 26;
+
+  // Row 2: Subtitle
+  ws.mergeCells("A2:O2");
+  const subCell = ws.getCell("A2");
+  subCell.value = `Khoảng ngày: ${rangeText}  ·  Số dòng dữ liệu: ${rows.length}  ·  Hệ thống A.Kitchen (Tân Long Group)`;
+  subCell.font = { name: FONT_NAME, size: 10, italic: true, color: { argb: "FF5C6F65" } };
+  subCell.alignment = { vertical: "middle", horizontal: "left" };
+  ws.getRow(2).height = 18;
+
+  // Row 3: Spacer
+  ws.getRow(3).height = 8;
+
+  // Row 4: Header row (Aptos Bold, nền xanh thương hiệu A.Kitchen #046A38, chữ trắng)
+  const headers = [
+    "Ngày",
+    "Site / Điểm bán",
+    "DT Ước tính (VNĐ)",
+    "DT Kế hoạch (VNĐ)",
+    "% Đạt KH (DT)",
+    "Sản lượng (Suất)",
+    "% Đạt KH (SL)",
+    "Giá vốn FC (VNĐ)",
+    "FC %",
+    "AM1 Lãi gộp (VNĐ)",
+    "Biên AM1 %",
+    "CP Nhân sự (VNĐ)",
+    "Lãi AM2 (VNĐ)",
+    "Biên AM2 %",
+    "Nguồn dữ liệu"
+  ];
+  const headerRow = ws.getRow(4);
+  headerRow.values = headers;
+  headerRow.height = 28;
+  headerRow.eachCell((cell) => {
+    cell.font = { name: FONT_NAME, size: 11, bold: true, color: { argb: "FFFFFFFF" } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF046A38" } };
+    cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+    cell.border = {
+      top: { style: "thin", color: { argb: "FF03542C" } },
+      left: { style: "thin", color: { argb: "FF1D7D4E" } },
+      bottom: { style: "medium", color: { argb: "FF03542C" } },
+      right: { style: "thin", color: { argb: "FF1D7D4E" } }
+    };
+  });
+
+  // Data rows
+  const moneyCols = new Set([3, 4, 6, 8, 10, 12, 13]);
+  const pctCols = new Set([5, 7, 9, 11, 14]);
+  const signedCols = new Set([10, 11, 13, 14]);
+
+  rows.forEach((o, idx) => {
+    const r = ws.addRow([
+      fmtDmy(o.ngay || ""),
+      o.site || siteDisplay,
+      Math.round(Number(o.dt || 0)),
+      o.hasPlan ? Math.round(Number(o.planDT || 0)) : null,
+      (o.pctKH !== null && o.pctKH !== undefined) ? Number(o.pctKH) / 100 : null,
+      Math.round(Number(o.suat || 0)),
+      (o.pctKH_SL !== null && o.pctKH_SL !== undefined) ? Number(o.pctKH_SL) / 100 : null,
+      Math.round(Number(o.fc || 0)),
+      Number(o.fc_pct || 0) / 100,
+      Math.round(Number(o.am1 || 0)),
+      Number(o.am1_pct || 0) / 100,
+      o.hasNS ? Math.round(Number(o.ns || 0)) : null,
+      Math.round(Number(o.am2 || 0)),
+      Number(o.bienAM2 || 0) / 100,
+      o.nguon || ""
+    ]);
+    r.height = 21;
+    const isAlt = idx % 2 === 1;
+    r.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+      let fontColor = "FF1A2E24";
+      let isBold = (colNumber === 3 || colNumber === 10 || colNumber === 13);
+      if (signedCols.has(colNumber) && typeof cell.value === "number") {
+        if (cell.value > 0) fontColor = "FF046A38";
+        else if (cell.value < 0) fontColor = "FFC0342C";
+      }
+      cell.font = { name: FONT_NAME, size: 10.5, bold: isBold, color: { argb: fontColor } };
+      if (isAlt) {
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF6FAF8" } };
+      }
+      cell.border = thinBorder;
+      if (colNumber === 1 || colNumber === 15) {
+        cell.alignment = { vertical: "middle", horizontal: "center" };
+      } else if (colNumber === 2) {
+        cell.alignment = { vertical: "middle", horizontal: "left" };
+      } else if (pctCols.has(colNumber)) {
+        cell.alignment = { vertical: "middle", horizontal: "right" };
+        if (typeof cell.value === "number") cell.numFmt = "0.0%";
+      } else if (moneyCols.has(colNumber)) {
+        cell.alignment = { vertical: "middle", horizontal: "right" };
+        if (typeof cell.value === "number") cell.numFmt = "#,##0";
+      }
+    });
+  });
+
+  // Total row
+  if (totals && rows.length > 0) {
+    const tRow = ws.addRow([
+      `TỔNG (${rows.length} dòng)`,
+      siteDisplay,
+      Math.round(Number(totals.dt || 0)),
+      totals.hasPlan ? Math.round(Number(totals.planDT || 0)) : null,
+      (totals.pctKH !== null && totals.pctKH !== undefined) ? Number(totals.pctKH) / 100 : null,
+      Math.round(Number(totals.suat || 0)),
+      (totals.pctKH_SL !== null && totals.pctKH_SL !== undefined) ? Number(totals.pctKH_SL) / 100 : null,
+      Math.round(Number(totals.fc || 0)),
+      Number(totals.fc_pct || 0) / 100,
+      Math.round(Number(totals.am1 || 0)),
+      Number(totals.am1_pct || 0) / 100,
+      totals.hasNS ? Math.round(Number(totals.ns || 0)) : null,
+      Math.round(Number(totals.am2 || 0)),
+      Number(totals.bienAM2 || 0) / 100,
+      ""
+    ]);
+    tRow.height = 24;
+    tRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+      let fontColor = "FF1A2E24";
+      if (signedCols.has(colNumber) && typeof cell.value === "number") {
+        if (cell.value > 0) fontColor = "FF046A38";
+        else if (cell.value < 0) fontColor = "FFC0342C";
+      }
+      cell.font = { name: FONT_NAME, size: 11, bold: true, color: { argb: fontColor } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8F5EE" } };
+      cell.border = {
+        top: { style: "medium", color: { argb: "FF046A38" } },
+        left: { style: "thin", color: { argb: "FFC5D6CC" } },
+        bottom: { style: "double", color: { argb: "FF046A38" } },
+        right: { style: "thin", color: { argb: "FFC5D6CC" } }
+      };
+      if (colNumber === 1 || colNumber === 15) {
+        cell.alignment = { vertical: "middle", horizontal: "center" };
+      } else if (colNumber === 2) {
+        cell.alignment = { vertical: "middle", horizontal: "left" };
+      } else if (pctCols.has(colNumber)) {
+        cell.alignment = { vertical: "middle", horizontal: "right" };
+        if (typeof cell.value === "number") cell.numFmt = "0.0%";
+      } else if (moneyCols.has(colNumber)) {
+        cell.alignment = { vertical: "middle", horizontal: "right" };
+        if (typeof cell.value === "number") cell.numFmt = "#,##0";
+      }
+    });
+  }
+
+  ws.autoFilter = {
+    from: { row: 4, column: 1 },
+    to: { row: Math.max(4, 4 + rows.length), column: 15 }
+  };
+
+  const buffer = await wb.xlsx.writeBuffer();
+  const base64Data = Buffer.from(buffer).toString("base64");
+  const siteStr = isAll ? "Tat_ca_cac_site" : removeVietnameseTones(site).slice(0, 35);
+  const dateStr = (fromDate || "all") + "_" + (toDate || "now");
+  const filename = `DoanhThuUocTinh_TheoNgay_${siteStr}_${dateStr}.xlsx`;
+
+  return {
+    ok: true,
+    name: filename,
+    data: base64Data,
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    rowCount: rows.length
   };
 }
 

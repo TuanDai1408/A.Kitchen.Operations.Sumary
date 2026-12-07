@@ -177,7 +177,10 @@ export function enrichTransactionsWithEffectiveReceiptPrices(transactions, prior
   const priorIndex = (Array.isArray(priorRows) && priorRows.length) ? buildIssuePriceIndex(priorRows) : null;
 
   transactions.forEach(t => {
-    const q = Number(t.quantity !== undefined ? t.quantity : (t.qty !== undefined ? t.qty : 0));
+    const mvt = String(t.mov_type || t.mvt || "").trim().toUpperCase();
+    let q = Number(t.quantity !== undefined ? t.quantity : (t.qty !== undefined ? t.qty : 0));
+    if (mvt === "351" && q > 0) q = -q;
+    else if (mvt === "352" && q < 0) q = Math.abs(q);
     const rawAmt = Number(t.amount_lc !== undefined && t.amount_lc !== null ? t.amount_lc : (t.value !== undefined ? t.value : 0));
 
     // Chỉ xử lý dòng NHẬP (q > 0) có giá trị = 0 hoặc null
