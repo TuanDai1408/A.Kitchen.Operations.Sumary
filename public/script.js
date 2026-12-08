@@ -2757,6 +2757,9 @@ function renderSite(){
   var isDpSite = isDaPhucSite(SEL_SITE);
   var lmCardTitle = isDpSite ? 'Lưu mẫu tại trường' : 'Lưu mẫu tại site';
   var lmCardVal = isDpSite ? (a.suatLuuMauTruong || 0) : (a.suatLuuMauSite || 0);
+  var lmCardSub = (isDpSite && (a.suatLuuMauSite || 0) > 0)
+    ? ('LM tại site: ' + fmt(a.suatLuuMauSite))
+    : 'trong kỳ';
 
   html += '<div class="grid g6">'+
     kpiCard(IC.user, 'Người báo cáo gần nhất', esc(last?last.nguoiBaoCao:'—'),
@@ -2764,7 +2767,7 @@ function renderSite(){
     kpiCard(IC.meal, 'Tổng suất kỳ này', fmt(a.tongSuat), a.dem+' ngày', null, true, C.gold)+
     kpiCard(IC.clock,'Tỷ lệ giao trễ', treGio+'%', a.soGiaoTre+' lượt trễ', null, false, C.light)+
     kpiCard(IC.warn, 'Số sự cố ghi nhận', soSuCo, 'trong kỳ', null, false, C.dark)+
-    kpiCard(IC.stack, lmCardTitle, fmt(lmCardVal), 'trong kỳ', null, true, '#7C3AED')+
+    kpiCard(IC.stack, lmCardTitle, fmt(lmCardVal), lmCardSub, null, true, '#7C3AED')+
     kpiCard(IC.meal, 'Suất giáo viên (cả ngày)', fmt(a.suatGiaoVien||0), 'trong kỳ', null, true, '#0891B2')+
   '</div>';
 
@@ -15183,7 +15186,7 @@ var SIDEBAR_TABS_CONFIG = [
     iconSvg: '<svg viewBox="0 0 24 24"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>',
     tabs: [
       { code: 'C1', id: 'revenue', name: 'Doanh thu & Food Cost (ALL)' },
-      { code: 'C2', id: 'sacn', name: 'Doanh thu & Food Cost (SALES)' }
+      { code: 'C2', id: 'sacn', name: 'Doanh thu & Food Cost (SACN)' }
     ]
   },
   {
@@ -15282,7 +15285,7 @@ function switchTab(tab, fromHashChange){
     }
   }
 
-  // Update browser document.title: ví dụ: [C2] Doanh thu & Food Cost (SALES) • A.Kitchen
+  // Update browser document.title: ví dụ: [C2] Doanh thu & Food Cost (SACN) • A.Kitchen
   if (tabCode) {
     document.title = '[' + tabCode + '] ' + tabName + ' • A.Kitchen';
   } else {

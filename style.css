@@ -62,7 +62,7 @@
   --font-body:     "Roboto", system-ui, -apple-system, "Segoe UI", sans-serif;
   
   /* Sidebar Dimensions */
-  --sidebar-w:          250px;
+  --sidebar-w:          268px;
   --sidebar-collapsed:  72px;
   --sb-transition:      0.22s cubic-bezier(0.16, 1, 0.3, 1);
   --topbar-h:           56px;
@@ -215,10 +215,16 @@ button, input, select, textarea {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 16px 12px;
+  padding: 14px 12px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
+}
+
+.sb-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
 .sb-group-label {
@@ -227,7 +233,7 @@ button, input, select, textarea {
   letter-spacing: 0.8px;
   text-transform: uppercase;
   color: var(--muted);
-  padding: 12px 14px 6px;
+  padding: 6px 10px 4px;
   white-space: nowrap;
   transition: opacity 0.2s ease;
   display: flex;
@@ -257,7 +263,7 @@ button, input, select, textarea {
 .sb-divider {
   height: 1px;
   background: var(--line);
-  margin: 10px 10px 14px;
+  margin: 10px 8px;
 }
 
 .sidebar.collapsed .sb-divider {
@@ -267,16 +273,16 @@ button, input, select, textarea {
 .sb-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 9px;
+  padding: 9px 11px;
   border-radius: var(--radius-md);
   cursor: pointer;
   transition: all 0.16s ease;
   color: #334A3E;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
-  white-space: nowrap;
-  min-height: 44px;
+  white-space: normal;
+  min-height: 40px;
   position: relative;
   outline: none;
 }
@@ -296,7 +302,7 @@ button, input, select, textarea {
   color: var(--brand);
   font-weight: 700;
   border-left: 3px solid var(--brand);
-  padding-left: 11px;
+  padding-left: 8px;
   border-radius: var(--radius-md);
   box-shadow: none;
 }
@@ -355,9 +361,10 @@ button, input, select, textarea {
 
 .sb-item-label {
   transition: opacity 0.2s ease;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  line-height: 1.3;
   min-width: 0;
   flex: 1 1 auto;
 }

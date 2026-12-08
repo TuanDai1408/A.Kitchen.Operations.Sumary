@@ -376,11 +376,12 @@ function mapReportRow(r, nguong = DEFAULT_NGUONG) {
   }, nguong);
 
   const rawLuuMau = Number(r.suat_luu_mau || 0);
+  const rawLuuMauHub = Number(r.suat_test_luu_mau_hub || 0);
   const isDaPhuc = (r.ten_site || "").toLowerCase().includes("đa phúc") ||
                    (r.ten_site || "").toLowerCase().includes("da phuc") ||
                    String(r.site || "").toUpperCase() === "K505";
   const suatLuuMauTruong = isDaPhuc ? rawLuuMau : 0;
-  const suatLuuMauSite = isDaPhuc ? 0 : rawLuuMau;
+  const suatLuuMauSite = isDaPhuc ? rawLuuMauHub : (rawLuuMau + rawLuuMauHub);
 
   return {
     id: r.id ? String(r.id) : `${r.ten_site}|${formatDate(r.ngay_bao_cao)}`,
@@ -392,6 +393,7 @@ function mapReportRow(r, nguong = DEFAULT_NGUONG) {
     tongSuat,
     tenKhachHang: r.ten_khach_hang || "",
     suatLuuMau: rawLuuMau,
+    suatTestLuuMauHub: rawLuuMauHub,
     suatLuuMauTruong,
     suatLuuMauSite,
     suatGiaoVien: Number(r.suat_giao_vien || 0),
@@ -502,7 +504,7 @@ export async function getDataVersion() {
 
 export const TX_SELECT_COLS = "billing_date,ten_cua_hang,ma_cua_hang,ten_kh,so_luong,dvt,thanh_tien_truoc_thue,ck_truoc_thue,gia_von,nhom_sp,nganh_hang,kenh_ban_hang,ten_kenh_ban_hang,nv_kinh_doanh,ten_sp,ma_sp,so_hoa_don,so_billing_goc,ly_do_tra_hang,vung_mien,loai_cua_hang";
 
-export const REPORT_COLS = "id,dau_thoi_gian,ten_site,ngay_bao_cao,nguoi_bao_cao,suat_sang,suat_trua,suat_chieu,suat_nhan_vien,suat_huy,tong_suat,gio_giao,ly_do_tre,tinh_trang_nvl,su_co_thiet_bi,so_that_thoat,nguyen_nhan_that_thoat,ns_co_mat,ns_vang,ns_tang_ca,su_co_nhan_su,so_khieu_nai,so_khen_ngoi,phan_loai_kn,muc_do_nghiem_trong,chi_tiet_y_kien,co_chi_phi_ngoai,so_tien_ly_do_chi_phi,hinh_anh,de_xuat,suat_luu_mau,suat_giao_vien,ten_khach_hang";
+export const REPORT_COLS = "id,dau_thoi_gian,ten_site,ngay_bao_cao,nguoi_bao_cao,suat_sang,suat_trua,suat_chieu,suat_nhan_vien,suat_huy,tong_suat,gio_giao,ly_do_tre,tinh_trang_nvl,su_co_thiet_bi,so_that_thoat,nguyen_nhan_that_thoat,ns_co_mat,ns_vang,ns_tang_ca,su_co_nhan_su,so_khieu_nai,so_khen_ngoi,phan_loai_kn,muc_do_nghiem_trong,chi_tiet_y_kien,co_chi_phi_ngoai,so_tien_ly_do_chi_phi,hinh_anh,de_xuat,suat_luu_mau,suat_test_luu_mau_hub,suat_giao_vien,ten_khach_hang";
 
 async function _getDashboardData() {
   const [versionRes, reportRes, revMonthlyRes] = await Promise.all([
