@@ -3,6 +3,19 @@
   "outputDirectory": "public",
   "cleanUrls": true,
   "regions": ["sin1"],
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "akitchen-operations-sumary.vercel.app"
+        }
+      ],
+      "destination": "https://dbops.akitchen.site/:path*",
+      "permanent": true
+    }
+  ],
   "functions": {
     "api/**/*.js": {
       "maxDuration": 60,
