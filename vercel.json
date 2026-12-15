@@ -5,6 +5,17 @@
   "regions": ["sin1"],
   "redirects": [
     {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "akitchen-operations-sumary.vercel.app"
+        }
+      ],
+      "destination": "https://dbops.akitchen.site/",
+      "permanent": true
+    },
+    {
       "source": "/:path*",
       "has": [
         {
