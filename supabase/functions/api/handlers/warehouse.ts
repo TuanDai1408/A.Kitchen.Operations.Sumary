@@ -774,40 +774,50 @@ export async function handleGetMb51GoodsIssue(filtersParam?: any): Promise<any> 
   }
 
   const selectCols = "mat_doc,mat_doc_year,doc_item,posting_date,entry_date,entry_time,site,site_name,stor_loc,material,material_desc,nganh_hang,nhom_hang,mov_type,mov_text_sap,mov_text_vi,transaction_type,quantity,entry_unit,amount_lc,order_no,doc_header_text";
-  let q = supabase.from("mb51_material_docs").select(selectCols).in("mov_type", ["551", "552"]);
+  const rawRows: any[] = [];
+  const step = 1000;
+  let offset = 0;
 
-  if (filters.from) q = q.gte("posting_date", filters.from);
-  if (filters.to) q = q.lte("posting_date", filters.to);
+  while (true) {
+    let q = supabase.from("mb51_material_docs").select(selectCols).in("mov_type", ["551", "552"]);
 
-  if (filters.sites && Array.isArray(filters.sites) && filters.sites.length > 0) {
-    const siteValues = filters.sites.map((s: any) => String(s).trim()).filter(Boolean);
-    if (siteValues.length > 0) {
-      const isAllCodes = siteValues.every((s: string) => /^[A-Z0-9_-]{3,6}$/i.test(s));
-      if (isAllCodes) {
-        q = q.in("site", siteValues);
+    if (filters.from) q = q.gte("posting_date", filters.from);
+    if (filters.to) q = q.lte("posting_date", filters.to);
+
+    if (filters.sites && Array.isArray(filters.sites) && filters.sites.length > 0) {
+      const siteValues = filters.sites.map((s: any) => String(s).trim()).filter(Boolean);
+      if (siteValues.length > 0) {
+        const isAllCodes = siteValues.every((s: string) => /^[A-Z0-9_-]{3,6}$/i.test(s));
+        if (isAllCodes) {
+          q = q.in("site", siteValues);
+        } else {
+          const siteOr = siteValues.map((s: string) => `site.eq."${s}",site_name.eq."${s}"`).join(",");
+          q = q.or(siteOr);
+        }
+      }
+    } else if (filters.site && typeof filters.site === "string" && filters.site.trim()) {
+      const s = filters.site.trim();
+      if (/^[A-Z0-9_-]{3,6}$/i.test(s)) {
+        q = q.eq("site", s);
       } else {
-        const siteOr = siteValues.map((s: string) => `site.eq."${s}",site_name.eq."${s}"`).join(",");
-        q = q.or(siteOr);
+        q = q.or(`site.eq."${s}",site_name.eq."${s}"`);
       }
     }
-  } else if (filters.site && typeof filters.site === "string" && filters.site.trim()) {
-    const s = filters.site.trim();
-    if (/^[A-Z0-9_-]{3,6}$/i.test(s)) {
-      q = q.eq("site", s);
-    } else {
-      q = q.or(`site.eq."${s}",site_name.eq."${s}"`);
+
+    const { data, error } = await q
+      .order("posting_date", { ascending: false })
+      .order("mat_doc", { ascending: false })
+      .order("doc_item", { ascending: false })
+      .range(offset, offset + step - 1);
+    if (error) {
+      console.error("handleGetMb51GoodsIssue error:", error);
+      return { ok: false, error: error.message, rows: [] };
     }
+    if (!data || data.length === 0) break;
+    rawRows.push(...data);
+    if (data.length < step) break;
+    offset += step;
   }
-
-  q = q.order("posting_date", { ascending: false }).order("mat_doc", { ascending: false });
-
-  const { data, error } = await q;
-  if (error) {
-    console.error("handleGetMb51GoodsIssue error:", error);
-    return { ok: false, error: error.message, rows: [] };
-  }
-
-  const rawRows = data || [];
   const set552Item = new Set<string>();
   const set552Doc = new Set<string>();
   const set552Heuristic = new Set<string>();
@@ -950,14 +960,27 @@ export async function handleGetWarehouseDetail(filtersParam?: any): Promise<any>
   }
 
   const matCode = filters.material || filters.article || filters.code || "";
-  let q = supabase.from("mb51_material_docs").select("*");
-  if (matCode) q = q.eq("material", matCode);
-  if (filters.from) q = q.gte("posting_date", filters.from);
-  if (filters.to) q = q.lte("posting_date", filters.to);
-  if (filters.site) q = q.eq("site", filters.site);
+  const allData: any[] = [];
+  const step = 1000;
+  let offset = 0;
+  while (true) {
+    let q = supabase.from("mb51_material_docs").select("*");
+    if (matCode) q = q.eq("material", matCode);
+    if (filters.from) q = q.gte("posting_date", filters.from);
+    if (filters.to) q = q.lte("posting_date", filters.to);
+    if (filters.site) q = q.eq("site", filters.site);
 
-  const { data, error } = await q.order("posting_date", { ascending: true }).limit(2000);
-  if (error) throw error;
-  const docs = (data || []).map(mapMb51RowToLegacyStockTx);
+    const { data, error } = await q
+      .order("posting_date", { ascending: true })
+      .order("mat_doc", { ascending: true })
+      .order("doc_item", { ascending: true })
+      .range(offset, offset + step - 1);
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+    allData.push(...data);
+    if (data.length < step) break;
+    offset += step;
+  }
+  const docs = allData.map(mapMb51RowToLegacyStockTx);
   return { success: true, material: matCode, transactions: docs };
 }

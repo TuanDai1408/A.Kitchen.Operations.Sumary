@@ -102,6 +102,22 @@ export async function withCache(cacheKey, ttlMs, fn) {
 }
 
 
+const TABLES_WITH_ID = new Set(["report", "transactions", "transactions_est", "kehoach_pl_thang", "opex_input", "kehoach_duan", "kehoach_thamso", "menu_dinhduong"]);
+
+async function fetchAllByQuery(buildQuery, step = 1000) {
+  const all = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await buildQuery().range(from, from + step - 1);
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+    all.push(...data);
+    if (data.length < step) break;
+    from += step;
+  }
+  return all;
+}
+
 /**
  * Lấy toàn bộ bản ghi vượt giới hạn mặc định 1000 dòng của Supabase PostgREST
  * Hỗ trợ lọc theo khoảng ngày trực tiếp trên database để tối ưu hiệu năng
@@ -120,6 +136,16 @@ async function fetchAllRows(table, select = "*", orderCol = null, fromDate = nul
       return q;
     };
 
+    const applyOrder = (q) => {
+      if (orderCol) q = q.order(orderCol, { ascending: true });
+      if (table === "mb51_material_docs" || table === "mb51_goods_issue") {
+        q = q.order("mat_doc", { ascending: true }).order("doc_item", { ascending: true });
+      } else if (TABLES_WITH_ID.has(table) && orderCol !== "id") {
+        q = q.order("id", { ascending: true });
+      }
+      return q;
+    };
+
     let countQ = applyExtra(supabase.from(table).select("*", { count: "exact", head: true }));
     if (fromDate && dateCol) countQ = countQ.gte(dateCol, fromDate);
     if (toDate && dateCol) countQ = countQ.lte(dateCol, toDate);
@@ -129,11 +155,7 @@ async function fetchAllRows(table, select = "*", orderCol = null, fromDate = nul
 
     const step = 1000;
     if (count <= step) {
-      let q = applyExtra(supabase.from(table).select(select).range(0, count - 1));
-      if (orderCol) q = q.order(orderCol, { ascending: true });
-      if (table === "mb51_material_docs") {
-        q = q.order("mat_doc", { ascending: true }).order("doc_item", { ascending: true });
-      }
+      let q = applyOrder(applyExtra(supabase.from(table).select(select).range(0, count - 1)));
       if (fromDate && dateCol) q = q.gte(dateCol, fromDate);
       if (toDate && dateCol) q = q.lte(dateCol, toDate);
       const { data, error: qErr } = await q;
@@ -150,11 +172,7 @@ async function fetchAllRows(table, select = "*", orderCol = null, fromDate = nul
       for (let j = i; j < Math.min(i + CONCURRENCY, pages); j++) {
         const from = j * step;
         const to = Math.min(from + step - 1, count - 1);
-        let q = applyExtra(supabase.from(table).select(select).range(from, to));
-        if (orderCol) q = q.order(orderCol, { ascending: true });
-        if (table === "mb51_material_docs") {
-          q = q.order("mat_doc", { ascending: true }).order("doc_item", { ascending: true });
-        }
+        let q = applyOrder(applyExtra(supabase.from(table).select(select).range(from, to)));
         if (fromDate && dateCol) q = q.gte(dateCol, fromDate);
         if (toDate && dateCol) q = q.lte(dateCol, toDate);
         chunkPromises.push(q);
@@ -507,14 +525,13 @@ export const TX_SELECT_COLS = "billing_date,ten_cua_hang,ma_cua_hang,ten_kh,so_l
 export const REPORT_COLS = "id,dau_thoi_gian,ten_site,ngay_bao_cao,nguoi_bao_cao,suat_sang,suat_trua,suat_chieu,suat_nhan_vien,suat_huy,tong_suat,gio_giao,ly_do_tre,tinh_trang_nvl,su_co_thiet_bi,so_that_thoat,nguyen_nhan_that_thoat,ns_co_mat,ns_vang,ns_tang_ca,su_co_nhan_su,so_khieu_nai,so_khen_ngoi,phan_loai_kn,muc_do_nghiem_trong,chi_tiet_y_kien,co_chi_phi_ngoai,so_tien_ly_do_chi_phi,hinh_anh,de_xuat,suat_luu_mau,suat_test_luu_mau_hub,suat_giao_vien,ten_khach_hang";
 
 async function _getDashboardData() {
-  const [versionRes, reportRes, revMonthlyRes] = await Promise.all([
+  const [versionRes, rawRows, revMonthlyRes] = await Promise.all([
     supabase.from("data_version").select("version, updated_at").order("updated_at", { ascending: false }).limit(1).maybeSingle(),
-    supabase.from("report").select(REPORT_COLS).order("ngay_bao_cao", { ascending: true }).limit(5000),
+    fetchAllRows("report", REPORT_COLS, "ngay_bao_cao"),
     supabase.from("v_monthly_site_revenue").select("*")
   ]);
 
-  const rawRows = reportRes.data || [];
-  const rows = rawRows.map(r => mapReportRow(r, DEFAULT_NGUONG));
+  const rows = (rawRows || []).map(r => mapReportRow(r, DEFAULT_NGUONG));
   const siteSet = new Set(), nguoiSet = new Set(), khachSet = new Set(), dateSet = new Set();
   rows.forEach(r => {
     if (r.tenSite) siteSet.add(r.tenSite);
@@ -567,35 +584,35 @@ async function _getDashboardData() {
  */
 async function fetchMb51GoodsIssue(fromDate = null, toDate = null, siteFilter = null) {
   const selectCols = "mat_doc,doc_item,mat_doc_year,posting_date,doc_date,entry_date,site,site_name,stor_loc,user_name,mov_type,mov_type_text,material,material_desc,doc_header_text,quantity,entry_unit,amount_lc,ext_amount_lc,qty_stock_unit,stock_unit,nganh_hang,nhom_hang,row_hash";
-  let q = supabase.from("mb51_goods_issue").select(selectCols);
+  try {
+    return await fetchAllByQuery(() => {
+      let q = supabase.from("mb51_goods_issue").select(selectCols);
+      if (fromDate) q = q.gte("posting_date", fromDate);
+      if (toDate) q = q.lte("posting_date", toDate);
 
-  if (fromDate) q = q.gte("posting_date", fromDate);
-  if (toDate) q = q.lte("posting_date", toDate);
-
-  if (siteFilter) {
-    if (Array.isArray(siteFilter) && siteFilter.length > 0) {
-      const isCodes = siteFilter.every(s => /^[A-Z0-9_-]{3,6}$/i.test(s));
-      if (isCodes) {
-        q = q.in("site", siteFilter);
-      } else {
-        q = q.in("site_name", siteFilter);
+      if (siteFilter) {
+        if (Array.isArray(siteFilter) && siteFilter.length > 0) {
+          const isCodes = siteFilter.every(s => /^[A-Z0-9_-]{3,6}$/i.test(s));
+          if (isCodes) {
+            q = q.in("site", siteFilter);
+          } else {
+            q = q.in("site_name", siteFilter);
+          }
+        } else if (typeof siteFilter === "string" && siteFilter.trim()) {
+          if (/^[A-Z0-9_-]{3,6}$/i.test(siteFilter.trim())) {
+            q = q.eq("site", siteFilter.trim());
+          } else {
+            q = q.eq("site_name", siteFilter.trim());
+          }
+        }
       }
-    } else if (typeof siteFilter === "string" && siteFilter.trim()) {
-      if (/^[A-Z0-9_-]{3,6}$/i.test(siteFilter.trim())) {
-        q = q.eq("site", siteFilter.trim());
-      } else {
-        q = q.eq("site_name", siteFilter.trim());
-      }
-    }
-  }
 
-  q = q.order("posting_date", { ascending: true });
-  const { data, error } = await q;
-  if (error) {
+      return q.order("posting_date", { ascending: true }).order("mat_doc", { ascending: true }).order("doc_item", { ascending: true });
+    });
+  } catch (error) {
     console.warn("fetchMb51GoodsIssue error:", error.message);
     return [];
   }
-  return data || [];
 }
 
 export async function getRevenueSummary(filtersParam) {
@@ -666,13 +683,14 @@ async function _getRevenueSummary(filtersParam) {
   const isSacn = Boolean(filters.sacn || filters.tab === "sacn");
   const siteFilter = filters.site || filters.sites || null;
 
-  const [rawTx, opexRes, reportRes, rawMb51, plRows] = await Promise.all([
+  const [rawTx, opexRes, reportRows, rawMb51, plRows] = await Promise.all([
     fetchAllRows("transactions", isSacn ? TX_SELECT_COLS : TX_SELECT_COLS + ",loai_chung_tu_billing", "billing_date", queryFrom || null, reqTo || null, "billing_date"),
     supabase.from("opex_input").select("*"),
-    supabase.from("report").select("ten_site, ngay_bao_cao, suat_huy, tong_suat, nguoi_bao_cao").order("ngay_bao_cao", { ascending: true }),
+    fetchAllRows("report", "id, ten_site, ngay_bao_cao, suat_huy, tong_suat, nguoi_bao_cao", "ngay_bao_cao"),
     fetchMb51GoodsIssue(queryFrom || null, reqTo || null, siteFilter),
     fetchAllRows("kehoach_pl_thang", "*", "ky")
   ]);
+  const reportRes = { data: reportRows };
 
   let txList = rawTx;
   if (isSacn) {
@@ -1321,13 +1339,14 @@ export async function getRevenueRawData(filtersParam) {
     } catch {}
   }
 
-  const [rawTx, opexRes, reportRes, rawMb51, plRows] = await Promise.all([
+  const [rawTx, opexRes, reportRows, rawMb51, plRows] = await Promise.all([
     fetchAllRows("transactions", TX_SELECT_COLS, "billing_date", queryFrom || null, reqTo || null, "billing_date"),
     supabase.from("opex_input").select("*"),
-    supabase.from("report").select("ten_site, ngay_bao_cao, suat_huy, tong_suat, nguoi_bao_cao").order("ngay_bao_cao", { ascending: true }),
+    fetchAllRows("report", "id, ten_site, ngay_bao_cao, suat_huy, tong_suat, nguoi_bao_cao", "ngay_bao_cao"),
     fetchMb51GoodsIssue(queryFrom || null, reqTo || null, filters.site || filters.sites || null),
     fetchAllRows("kehoach_pl_thang", "*", "ky")
   ]);
+  const reportRes = { data: reportRows };
 
   const rows = rawTx.map(mapTransactionRow);
   const siteSet = new Set(), kenhSet = new Set(), nhomSet = new Set(), nvkdSet = new Set(), khSet = new Set(), dateSet = new Set();
@@ -2652,13 +2671,13 @@ export async function getWarehouseDetail(filtersParam) {
   const detailCacheKey = `getWarehouseDetail:${matCode}:${filters.from || ""}:${filters.to || ""}:${filters.site || ""}`;
   return withCache(detailCacheKey, 180000, async () => {
     const detailCols = "mat_doc,mat_doc_year,doc_item,posting_date,entry_date,site,site_name,stor_loc,material,material_desc,nganh_hang,nhom_hang,mov_type,mov_text_sap,mov_text_vi,quantity,entry_unit,amount_lc,order_no,doc_header_text";
-    let q = supabase.from("mb51_material_docs").select(detailCols).eq("material", matCode);
-    if (filters.from) q = q.gte("posting_date", filters.from);
-    if (filters.to) q = q.lte("posting_date", filters.to);
-    if (filters.site) q = q.eq("site", filters.site);
-
-    const { data, error } = await q.order("posting_date", { ascending: true }).limit(2000);
-    if (error) throw error;
+    const data = await fetchAllByQuery(() => {
+      let q = supabase.from("mb51_material_docs").select(detailCols).eq("material", matCode);
+      if (filters.from) q = q.gte("posting_date", filters.from);
+      if (filters.to) q = q.lte("posting_date", filters.to);
+      if (filters.site) q = q.eq("site", filters.site);
+      return q.order("posting_date", { ascending: true }).order("mat_doc", { ascending: true }).order("doc_item", { ascending: true });
+    });
     const docs = (data || []).map(mapMb51RowToLegacyStockTx);
 
     // Áp dụng đơn giá tham chiếu từ các dòng xuất trong kỳ
@@ -3154,41 +3173,41 @@ export async function getMb51GoodsIssue(filtersParam) {
 
   const selectCols = "mat_doc,mat_doc_year,doc_item,posting_date,entry_date,entry_time,site,site_name,stor_loc,material,material_desc,nganh_hang,nhom_hang,mov_type,mov_text_sap,mov_text_vi,transaction_type,quantity,entry_unit,amount_lc,order_no,doc_header_text";
 
-  // 1. Truy vấn các dòng 551 và 552 từ mb51_material_docs
-  let q = supabase.from("mb51_material_docs").select(selectCols).in("mov_type", ["551", "552"]);
+  // 1. Truy vấn toàn bộ dòng 551 và 552 từ mb51_material_docs (phân trang để không bị cắt ở 1000 dòng)
+  let rawRows = [];
+  try {
+    rawRows = await fetchAllByQuery(() => {
+      let q = supabase.from("mb51_material_docs").select(selectCols).in("mov_type", ["551", "552"]);
 
-  if (filters.from) q = q.gte("posting_date", filters.from);
-  if (filters.to) q = q.lte("posting_date", filters.to);
+      if (filters.from) q = q.gte("posting_date", filters.from);
+      if (filters.to) q = q.lte("posting_date", filters.to);
 
-  if (filters.sites && Array.isArray(filters.sites) && filters.sites.length > 0) {
-    const siteValues = filters.sites.map(s => String(s).trim()).filter(Boolean);
-    if (siteValues.length > 0) {
-      const isAllCodes = siteValues.every(s => /^[A-Z0-9_-]{3,6}$/i.test(s));
-      if (isAllCodes) {
-        q = q.in("site", siteValues);
-      } else {
-        const siteOr = siteValues.map(s => `site.eq."${s}",site_name.eq."${s}"`).join(",");
-        q = q.or(siteOr);
+      if (filters.sites && Array.isArray(filters.sites) && filters.sites.length > 0) {
+        const siteValues = filters.sites.map(s => String(s).trim()).filter(Boolean);
+        if (siteValues.length > 0) {
+          const isAllCodes = siteValues.every(s => /^[A-Z0-9_-]{3,6}$/i.test(s));
+          if (isAllCodes) {
+            q = q.in("site", siteValues);
+          } else {
+            const siteOr = siteValues.map(s => `site.eq."${s}",site_name.eq."${s}"`).join(",");
+            q = q.or(siteOr);
+          }
+        }
+      } else if (filters.site && typeof filters.site === "string" && filters.site.trim()) {
+        const s = filters.site.trim();
+        if (/^[A-Z0-9_-]{3,6}$/i.test(s)) {
+          q = q.eq("site", s);
+        } else {
+          q = q.or(`site.eq."${s}",site_name.eq."${s}"`);
+        }
       }
-    }
-  } else if (filters.site && typeof filters.site === "string" && filters.site.trim()) {
-    const s = filters.site.trim();
-    if (/^[A-Z0-9_-]{3,6}$/i.test(s)) {
-      q = q.eq("site", s);
-    } else {
-      q = q.or(`site.eq."${s}",site_name.eq."${s}"`);
-    }
-  }
 
-  q = q.order("posting_date", { ascending: false }).order("mat_doc", { ascending: false });
-
-  const { data, error } = await q;
-  if (error) {
+      return q.order("posting_date", { ascending: false }).order("mat_doc", { ascending: false }).order("doc_item", { ascending: false });
+    });
+  } catch (error) {
     console.error("getMb51MaterialDocsDisposal error:", error);
     return { ok: false, error: error.message, rows: [] };
   }
-
-  const rawRows = data || [];
 
   // 2. Thu thập các khóa reversal từ 552
   const set552Item = new Set();
@@ -3596,14 +3615,15 @@ export async function exportSiteDailyPivotExcel(params = {}) {
   if (clientRows && clientRows.length > 0) {
     reportRows = clientRows;
   } else {
-    let query = supabase.from("report").select(REPORT_COLS).order("ngay_bao_cao", { ascending: true });
-    if (site && site !== "all" && site !== "ALL") {
-      query = query.eq("ten_site", site);
-    }
-    if (fromDate) query = query.gte("ngay_bao_cao", fromDate);
-    if (toDate) query = query.lte("ngay_bao_cao", toDate);
-    const { data, error } = await query;
-    if (error) throw error;
+    const data = await fetchAllByQuery(() => {
+      let query = supabase.from("report").select(REPORT_COLS);
+      if (site && site !== "all" && site !== "ALL") {
+        query = query.eq("ten_site", site);
+      }
+      if (fromDate) query = query.gte("ngay_bao_cao", fromDate);
+      if (toDate) query = query.lte("ngay_bao_cao", toDate);
+      return query.order("ngay_bao_cao", { ascending: true }).order("id", { ascending: true });
+    });
     reportRows = (data || []).map(r => mapReportRow(r, DEFAULT_NGUONG));
   }
 

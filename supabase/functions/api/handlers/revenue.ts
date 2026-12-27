@@ -64,35 +64,47 @@ async function fetchMb51GoodsIssue(
 ): Promise<any[]> {
   const selectCols =
     "mat_doc,doc_item,mat_doc_year,posting_date,doc_date,entry_date,site,site_name,stor_loc,user_name,mov_type,mov_type_text,material,material_desc,doc_header_text,quantity,entry_unit,amount_lc,ext_amount_lc,qty_stock_unit,stock_unit,nganh_hang,nhom_hang,row_hash";
-  let q = supabase.from("mb51_goods_issue").select(selectCols);
+  const all: any[] = [];
+  const step = 1000;
+  let from = 0;
 
-  if (fromDate) q = q.gte("posting_date", fromDate);
-  if (toDate) q = q.lte("posting_date", toDate);
+  while (true) {
+    let q = supabase.from("mb51_goods_issue").select(selectCols);
+    if (fromDate) q = q.gte("posting_date", fromDate);
+    if (toDate) q = q.lte("posting_date", toDate);
 
-  if (siteFilter) {
-    if (Array.isArray(siteFilter) && siteFilter.length > 0) {
-      const isCodes = siteFilter.every((s) => /^[A-Z0-9_-]{3,6}$/i.test(s));
-      if (isCodes) {
-        q = q.in("site", siteFilter);
-      } else {
-        q = q.in("site_name", siteFilter);
-      }
-    } else if (typeof siteFilter === "string" && siteFilter.trim()) {
-      if (/^[A-Z0-9_-]{3,6}$/i.test(siteFilter.trim())) {
-        q = q.eq("site", siteFilter.trim());
-      } else {
-        q = q.eq("site_name", siteFilter.trim());
+    if (siteFilter) {
+      if (Array.isArray(siteFilter) && siteFilter.length > 0) {
+        const isCodes = siteFilter.every((s) => /^[A-Z0-9_-]{3,6}$/i.test(s));
+        if (isCodes) {
+          q = q.in("site", siteFilter);
+        } else {
+          q = q.in("site_name", siteFilter);
+        }
+      } else if (typeof siteFilter === "string" && siteFilter.trim()) {
+        if (/^[A-Z0-9_-]{3,6}$/i.test(siteFilter.trim())) {
+          q = q.eq("site", siteFilter.trim());
+        } else {
+          q = q.eq("site_name", siteFilter.trim());
+        }
       }
     }
-  }
 
-  q = q.order("posting_date", { ascending: true });
-  const { data, error } = await q;
-  if (error) {
-    console.warn("fetchMb51GoodsIssue error:", error.message);
-    return [];
+    const { data, error } = await q
+      .order("posting_date", { ascending: true })
+      .order("mat_doc", { ascending: true })
+      .order("doc_item", { ascending: true })
+      .range(from, from + step - 1);
+    if (error) {
+      console.warn("fetchMb51GoodsIssue error:", error.message);
+      return all;
+    }
+    if (!data || data.length === 0) break;
+    all.push(...data);
+    if (data.length < step) break;
+    from += step;
   }
-  return data || [];
+  return all;
 }
 
 /**

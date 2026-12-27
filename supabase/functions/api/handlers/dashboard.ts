@@ -44,32 +44,46 @@ export async function handleGetDataVersion(): Promise<any> {
   }
 }
 
+async function fetchAllReportRows(): Promise<any[]> {
+  const all: any[] = [];
+  const step = 1000;
+  let from = 0;
+  while (true) {
+    const { data, error } = await supabase
+      .from("report")
+      .select("*")
+      .order("ngay_bao_cao", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, from + step - 1);
+    if (error) {
+      throw new Error(`Lỗi truy vấn bảng report: ${error.message}`);
+    }
+    if (!data || data.length === 0) break;
+    all.push(...data);
+    if (data.length < step) break;
+    from += step;
+  }
+  return all;
+}
+
 /**
  * Action: getDashboardData
  * Lấy toàn bộ danh sách báo cáo vận hành hàng ngày (Report) và các chiều lọc
  */
 export async function handleGetDashboardData(): Promise<any> {
-  const [versionRes, reportRes, revMonthlyRes] = await Promise.all([
+  const [versionRes, rawRows, revMonthlyRes] = await Promise.all([
     supabase
       .from("data_version")
       .select("version, updated_at")
       .order("updated_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
-    supabase
-      .from("report")
-      .select("*")
-      .order("ngay_bao_cao", { ascending: true }),
+    fetchAllReportRows(),
     supabase
       .from("v_monthly_site_revenue")
       .select("*"),
   ]);
 
-  if (reportRes.error) {
-    throw new Error(`Lỗi truy vấn bảng report: ${reportRes.error.message}`);
-  }
-
-  const rawRows = reportRes.data || [];
   const rows = rawRows.map((r: any) => mapReportRow(r, DEFAULT_NGUONG));
 
   const siteSet = new Set<string>();
