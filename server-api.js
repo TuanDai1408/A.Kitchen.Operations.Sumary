@@ -163,10 +163,10 @@ async function fetchAllRows(table, select = "*", orderCol = null, fromDate = nul
       return data || [];
     }
 
-    // Chunked parallel pagination (concurrency of 8 for faster multi-page loads)
+    // Chunked parallel pagination (concurrency of 10 balances speed vs Supabase pool limits)
     const pages = Math.ceil(count / step);
     const all = [];
-    const CONCURRENCY = 8;
+    const CONCURRENCY = 10;
     for (let i = 0; i < pages; i += CONCURRENCY) {
       const chunkPromises = [];
       for (let j = i; j < Math.min(i + CONCURRENCY, pages); j++) {
@@ -683,14 +683,23 @@ async function _getRevenueSummary(filtersParam) {
   const isSacn = Boolean(filters.sacn || filters.tab === "sacn");
   const siteFilter = filters.site || filters.sites || null;
 
-  const [rawTx, opexRes, reportRows, rawMb51, plRows] = await Promise.all([
+  const needAllBillingDates = (!global._cachedAllBillingDates || Date.now() - (global._cachedAllBillingDatesAt || 0) > 300000) && Boolean(reqFrom || reqTo);
+
+  const [rawTx, opexRes, reportRows, rawMb51, plRows, allDatesRows] = await Promise.all([
     fetchAllRows("transactions", isSacn ? TX_SELECT_COLS : TX_SELECT_COLS + ",loai_chung_tu_billing", "billing_date", queryFrom || null, reqTo || null, "billing_date"),
     supabase.from("opex_input").select("*"),
     fetchAllRows("report", "id, ten_site, ngay_bao_cao, suat_huy, tong_suat, nguoi_bao_cao", "ngay_bao_cao"),
     fetchMb51GoodsIssue(queryFrom || null, reqTo || null, siteFilter),
-    fetchAllRows("kehoach_pl_thang", "*", "ky")
+    fetchAllRows("kehoach_pl_thang", "*", "ky"),
+    needAllBillingDates ? fetchAllRows("transactions", "billing_date", "billing_date") : Promise.resolve(null)
   ]);
   const reportRes = { data: reportRows };
+  if (needAllBillingDates && Array.isArray(allDatesRows) && allDatesRows.length > 0) {
+    const dSet = new Set();
+    allDatesRows.forEach(r => { if (r.billing_date) dSet.add(r.billing_date.slice(0, 10)); });
+    global._cachedAllBillingDates = Array.from(dSet).sort();
+    global._cachedAllBillingDatesAt = Date.now();
+  }
 
   let txList = rawTx;
   if (isSacn) {
@@ -1527,6 +1536,80 @@ export async function getRevenueRawData(filtersParam) {
 }
 
 export async function getKeHoachData(filtersParam) {
+  const cacheKey = "getKeHoachData:" + (typeof filtersParam === "string" ? filtersParam : JSON.stringify(filtersParam || {}));
+  return withCache(cacheKey, 180000, () => _getKeHoachData(filtersParam));
+}
+
+function buildKeHoachPlanOnly(plRows) {
+  const SITE_TONG = "Toàn hệ thống A.Kitchen (Tổng hợp toàn bộ site)";
+  const plPivot = {};
+  const periodMap = new Map();
+  const siteSet = new Set();
+
+  (plRows || []).forEach(p => {
+    const ky = String(p.ky || "");
+    if (!ky) return;
+    if (!periodMap.has(ky)) {
+      periodMap.set(ky, `Tháng ${ky.substring(5, 7)}/${ky.substring(0, 4)}`);
+    }
+    if (p.site) siteSet.add(p.site);
+    const k = `${p.site}|${ky}`;
+    if (!plPivot[k]) plPivot[k] = {};
+    plPivot[k][p.hang_muc] = Number(p.gia_tri || 0);
+  });
+
+  siteSet.add(SITE_TONG);
+  const viSort = (a, b) => a.localeCompare(b, "vi");
+  const sites = [SITE_TONG, ...Array.from(siteSet).filter(s => s !== SITE_TONG).sort(viSort)];
+  const sortedPeriodKeys = Array.from(periodMap.keys()).sort();
+
+  const periods = sortedPeriodKeys.map(perKey => {
+    const bySite = {};
+    let sumPlanDT = 0, sumPlanSL = 0, sumPlanFC = 0, sumPlanLG = 0;
+
+    sites.forEach(site => {
+      if (site === SITE_TONG) return;
+      const plan = plPivot[`${site}|${perKey}`] || {};
+      const dt = plan["DoanhThu"] || 0;
+      const sl = plan["SanLuongTong"] || 0;
+      const fc = plan["FoodCost"] || 0;
+      const lg = plan["LaiGop"] || 0;
+      sumPlanDT += dt;
+      sumPlanSL += sl;
+      sumPlanFC += fc;
+      sumPlanLG += lg;
+      bySite[site] = {
+        DoanhThu: { plan: dt },
+        SanLuongTong: { plan: sl },
+        FoodCost: { planVal: fc },
+        LaiGop: { plan: lg }
+      };
+    });
+
+    const planTong = plPivot[`${SITE_TONG}|${perKey}`] || {};
+    bySite[SITE_TONG] = {
+      DoanhThu: { plan: planTong["DoanhThu"] !== undefined ? planTong["DoanhThu"] : sumPlanDT },
+      SanLuongTong: { plan: planTong["SanLuongTong"] !== undefined ? planTong["SanLuongTong"] : sumPlanSL },
+      FoodCost: { planVal: planTong["FoodCost"] !== undefined ? planTong["FoodCost"] : sumPlanFC },
+      LaiGop: { plan: planTong["LaiGop"] !== undefined ? planTong["LaiGop"] : sumPlanLG }
+    };
+
+    return {
+      key: perKey,
+      label: periodMap.get(perKey) || perKey,
+      bySite
+    };
+  });
+
+  return {
+    ok: true,
+    siteTong: SITE_TONG,
+    sites,
+    periods
+  };
+}
+
+async function _getKeHoachData(filtersParam) {
   let filters = {};
   if (typeof filtersParam === "string") {
     try { filters = JSON.parse(filtersParam); } catch {}
@@ -2854,11 +2937,22 @@ export async function getRevenueEstSummary(filtersParam) {
     }
   }
 
-  const [rawTxEst, plRows, keHoach] = await Promise.all([
+  const needAllEstDates = !global._cachedAllEstBillingDates || Date.now() - (global._cachedAllEstBillingDatesAt || 0) > 300000;
+
+  const [rawTxEst, plRows, allEstDatesRows] = await Promise.all([
     fetchAllRows("transactions_est", EST_SELECT_COLS, "billing_date", reqFrom || null, reqTo || null, "billing_date"),
     fetchAllRows("kehoach_pl_thang", "*", "ky"),
-    getKeHoachData(Object.assign({}, filters, { nPeriods: 480 }))
+    needAllEstDates ? fetchAllRows("transactions_est", "billing_date", "billing_date") : Promise.resolve(null)
   ]);
+
+  if (needAllEstDates && Array.isArray(allEstDatesRows) && allEstDatesRows.length > 0) {
+    const dSet = new Set();
+    allEstDatesRows.forEach(r => { if (r.billing_date) dSet.add(r.billing_date.slice(0, 10)); });
+    global._cachedAllEstBillingDates = Array.from(dSet).sort();
+    global._cachedAllEstBillingDatesAt = Date.now();
+  }
+
+  const keHoach = buildKeHoachPlanOnly(plRows);
 
   const floorKy = estPlanFloorKy(plRows);
   const rawTx = (rawTxEst || []).filter(r => estInPlanHorizon(r.billing_date, floorKy));
@@ -3020,11 +3114,11 @@ export async function getRevenueEstData(filtersParam) {
     filters = filtersParam;
   }
 
-  const [rawTxEst, plRows, keHoach] = await Promise.all([
+  const [rawTxEst, plRows] = await Promise.all([
     fetchAllRows("transactions_est", EST_SELECT_COLS, "billing_date", filters.from || null, filters.to || null, "billing_date"),
-    fetchAllRows("kehoach_pl_thang", "*", "ky"),
-    getKeHoachData(Object.assign({}, filters, { nPeriods: 480 }))
+    fetchAllRows("kehoach_pl_thang", "*", "ky")
   ]);
+  const keHoach = buildKeHoachPlanOnly(plRows);
 
   const floorKy = estPlanFloorKy(plRows);
   const rawTx = (rawTxEst || []).filter(r => estInPlanHorizon(r.billing_date, floorKy));

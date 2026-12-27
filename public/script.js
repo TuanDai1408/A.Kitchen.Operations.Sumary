@@ -217,7 +217,8 @@ function akDebounce(key, fn, delay) {
 }
 window.akDebounce = akDebounce;
 
-async function callAPI(action, extraParams) {
+async function callAPI(action, extraParams, opts) {
+  const isSilent = Boolean(opts && opts.silent);
   const isBackground = action === 'getDataVersion';
   const cacheKey = getApiCacheKey(action, extraParams);
 
@@ -234,7 +235,7 @@ async function callAPI(action, extraParams) {
     return _apiInFlight.get(cacheKey);
   }
 
-  if (!isBackground) {
+  if (!isBackground && !isSilent) {
     akStartTopLoader();
   }
 
@@ -271,10 +272,16 @@ async function callAPI(action, extraParams) {
         throw new Error((json && json.message) || 'Dữ liệu API trả về không hợp lệ');
       }
 
-      // Lưu kết quả vào cache (30–60s)
+      // Lưu kết quả vào cache (3 phút cho summary KPIs, khớp server TTL; xóa ngay khi bấm Làm mới)
       if (!isBackground) {
-        const ttl = (action === 'getDashboardData' || action === 'getRevenueSummary' || action === 'getRevenueEstSummary' || action === 'getWarehouseSummary')
-          ? 60000 : 30000;
+        const ttl = (
+          action === 'getDashboardData' ||
+          action === 'getRevenueSummary' ||
+          action === 'getRevenueEstSummary' ||
+          action === 'getKeHoachData' ||
+          action === 'getWarehouseSummary' ||
+          action === 'getDiscardNvlSummary'
+        ) ? 180000 : 45000;
         _apiCache.set(cacheKey, { data: json.data, time: Date.now(), ttl });
       }
 
@@ -284,7 +291,7 @@ async function callAPI(action, extraParams) {
       throw err;
     } finally {
       _apiInFlight.delete(cacheKey);
-      if (!isBackground) {
+      if (!isBackground && !isSilent) {
         akFinishTopLoader();
       }
     }
@@ -15746,10 +15753,41 @@ function loadData(manual){
     setLive(true, 'Đang tải dữ liệu...');
     akShowLoading('Đang nạp dữ liệu Báo cáo vận hành...', 'Đang kết nối hệ thống Supabase & tính toán chỉ số sự cố...');
   }
+function akScheduleTabPrefetch() {
+  if (window._akPrefetchDone) return;
+  window._akPrefetchDone = true;
+  var runPrefetch = function () {
+    // Nạp ngầm tuần tự nhẹ (không ảnh hưởng tab hiện tại, không hiện thanh loading)
+    var jobs = [
+      function () { return callAPI('getRevenueSummary', {}, { silent: true }); },
+      function () { return callAPI('getDiscardNvlSummary', {}, { silent: true }); },
+      function () { return callAPI('getKeHoachData', { filters: JSON.stringify({ gran: 'month', nPeriods: 480, sites: [], scope: 'all', sacn: false }) }, { silent: true }); },
+      function () { return callAPI('getWarehouseSummary', {}, { silent: true }); }
+    ];
+    var idx = 0;
+    function next() {
+      if (idx >= jobs.length) return;
+      var fn = jobs[idx++];
+      Promise.resolve().then(fn).catch(function () {}).finally(function () {
+        setTimeout(next, 250);
+      });
+    }
+    next();
+  };
+  setTimeout(function () {
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(runPrefetch, { timeout: 2500 });
+    } else {
+      runPrefetch();
+    }
+  }, 600);
+}
+
   return callAPI('getDashboardData')
     .then(function(res){
       if (seq !== _tabLoadSeq.overview) return;
       onData(res);
+      akScheduleTabPrefetch();
     })
     .catch(function(e){
       if (seq !== _tabLoadSeq.overview) return;
