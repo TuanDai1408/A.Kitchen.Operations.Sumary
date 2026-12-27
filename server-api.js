@@ -2694,9 +2694,237 @@ async function _getWarehouseDashboardData(filters, normSite, normSites, normSloc
   };
 }
 
+async function tryGetWarehouseSummaryViaRpc(filters) {
+  const { dKho, dHuy, dMax } = await withCache("mb51_latest_dates", 180000, async () => {
+    const [latestDateRow, latestMbRow] = await Promise.all([
+      supabase.from("mb51_material_docs").select("posting_date").order("posting_date", { ascending: false }).limit(1).maybeSingle(),
+      supabase.from("mb51_material_docs").select("posting_date").eq("mov_type", "551").order("posting_date", { ascending: false }).limit(1).maybeSingle()
+    ]);
+    const kho = latestDateRow?.data?.posting_date || "2026-11-02";
+    const huy = latestMbRow?.data?.posting_date || "";
+    const max = (huy && huy > kho) ? huy : kho;
+    return { dKho: kho, dHuy: huy, dMax: max };
+  });
+
+  function calcMinusOneMonth(dStr) {
+    if (!dStr) return "";
+    const p = dStr.split("-").map(Number);
+    if (p.length !== 3) return "";
+    let targetYear = p[0];
+    let targetMonth = p[1] - 1;
+    if (targetMonth === 0) { targetMonth = 12; targetYear--; }
+    const daysInMonth = new Date(targetYear, targetMonth, 0).getDate();
+    const targetDay = Math.min(p[2], daysInMonth);
+    return `${targetYear}-${String(targetMonth).padStart(2, "0")}-${String(targetDay).padStart(2, "0")}`;
+  }
+
+  const defaultTo = dMax;
+  const defaultFrom = calcMinusOneMonth(dMax);
+  let reqFrom = filters.from || "";
+  let reqTo = filters.to || "";
+  if (!reqFrom && !filters.all) {
+    reqFrom = defaultFrom;
+    reqTo = defaultTo;
+  }
+
+  const isSiteCode = (v) => /^[A-Z0-9_-]{2,12}$/i.test(v);
+  let pSites = null;
+  if (filters.site && isSiteCode(String(filters.site).trim())) {
+    pSites = [String(filters.site).trim()];
+  } else if (Array.isArray(filters.sites) && filters.sites.length > 0) {
+    const cleaned = filters.sites.map(s => String(s || "").trim()).filter(Boolean);
+    if (cleaned.length > 0 && cleaned.every(isSiteCode)) pSites = cleaned;
+  }
+  const pSlocs = Array.isArray(filters.slocs) && filters.slocs.length > 0
+    ? filters.slocs.map(s => String(s || "").trim().toUpperCase()).filter(Boolean)
+    : (filters.sloc ? [String(filters.sloc).trim().toUpperCase()] : null);
+
+  const { data: rpcData, error } = await supabase.rpc("get_warehouse_summary_rpc", {
+    p_from: reqFrom || null,
+    p_to: reqTo || null,
+    p_sites: pSites,
+    p_slocs: pSlocs,
+    p_include_dormant: Boolean(filters.include_dormant)
+  });
+
+  if (error || !rpcData || typeof rpcData !== "object") {
+    return null;
+  }
+
+  const effectiveFrom = reqFrom || rpcData.min_date || defaultFrom;
+  const effectiveTo = reqTo || rpcData.max_date || defaultTo;
+  const d1 = effectiveFrom ? new Date(effectiveFrom) : new Date();
+  const d2 = effectiveTo ? new Date(effectiveTo) : new Date();
+  const daysInPeriod = Math.max(1, Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+
+  const slocSet = new Set(), catSet = new Set(), siteNameSet = new Set();
+  const typeSet = new Set(["Thành phẩm", "Bán thành phẩm - NVL", "Khác / Chưa phân loại"]);
+
+  const items = (rpcData.items || []).map(it => {
+    const receipts = Number(it.receipts || 0);
+    const receiptsVal = Number(it.receipts_val || 0);
+    const issues = Number(it.issues || 0);
+    const issuesAbs = Number(it.issues_abs || 0);
+    const issuesVal = Number(it.issues_val || 0);
+    const stockBegin = Number(it.stock_begin || 0);
+    const rawSbVal = Number(it.stock_begin_val || 0);
+
+    const price = Number(it.latest_price || 0)
+      || (receipts > 0 ? Math.round(receiptsVal / receipts) : 0)
+      || (issuesAbs > 0 ? Math.round(issuesVal / issuesAbs) : 0);
+    const stockBeginValue = rawSbVal !== 0 ? rawSbVal : Math.round(stockBegin * price);
+    const stockEnd = stockBegin + receipts - issuesAbs;
+    const stockEndValue = stockBeginValue + receiptsVal - issuesVal;
+
+    const kpiStockBegin = Number(it.kpi_stock_begin || 0);
+    const rawKsbVal = Number(it.kpi_stock_begin_val || 0);
+    const kpiStockBeginValue = rawKsbVal !== 0 ? rawKsbVal : Math.round(kpiStockBegin * price);
+    const kpiReceipts = Number(it.kpi_receipts || 0);
+    const kpiReceiptsValue = Number(it.kpi_receipts_val || 0);
+    const kpiIssues = Number(it.kpi_issues || 0);
+    const kpiIssuesAbs = Number(it.kpi_issues_abs || 0);
+    const kpiIssuesValue = Number(it.kpi_issues_val || 0);
+    const kpiStockEnd = kpiStockBegin + kpiReceipts - kpiIssuesAbs;
+    const kpiStockEndValue = kpiStockBeginValue + kpiReceiptsValue - kpiIssuesValue;
+
+    const consumptionPerDay = issuesAbs > 0 ? issuesAbs / daysInPeriod : 0;
+    const daysOfStock = consumptionPerDay > 0 ? Math.round((stockEnd / consumptionPerDay) * 10) / 10 : null;
+
+    let status = "binh_thuong";
+    if (stockEnd <= 0) status = "het_hang";
+    else if (daysOfStock !== null && daysOfStock <= 3) status = "sap_het";
+    else if (receipts === 0 && issuesAbs === 0 && stockEnd > 0) status = "ton_dong";
+
+    (it.slocs || []).forEach(s => { if (s) slocSet.add(s); });
+    if (it.category) catSet.add(it.category);
+    if (it.site_name) siteNameSet.add(it.site_name);
+    if (it.type) typeSet.add(it.type);
+    (it.types || []).forEach(tp => { if (tp) typeSet.add(tp); });
+
+    return {
+      code: it.code,
+      name: it.name,
+      category: it.category,
+      uom: it.uom,
+      stock_begin: stockBegin,
+      stock_begin_value: stockBeginValue,
+      receipts,
+      issues,
+      issues_abs: issuesAbs,
+      stock_end: stockEnd,
+      price,
+      stock_end_value: stockEndValue,
+      receipts_value: receiptsVal,
+      issues_value: issuesVal,
+      kpi_receipts: kpiReceipts,
+      kpi_receipts_value: kpiReceiptsValue,
+      kpi_issues: kpiIssues,
+      kpi_issues_abs: kpiIssuesAbs,
+      kpi_issues_value: kpiIssuesValue,
+      kpi_stock_begin: kpiStockBegin,
+      kpi_stock_begin_value: kpiStockBeginValue,
+      kpi_stock_end: kpiStockEnd,
+      kpi_stock_end_value: kpiStockEndValue,
+      kpi_doc_count: Number(it.kpi_doc_count || 0),
+      consumption_per_day: consumptionPerDay,
+      days_of_stock: daysOfStock,
+      status,
+      has_mismatch: false,
+      reconciliation_diff: 0,
+      computed_end_from_trans: stockEnd,
+      doc_count: Number(it.doc_count || 0),
+      type: it.type || "Khác / Chưa phân loại",
+      types: Array.isArray(it.types) ? it.types : [],
+      slocs: Array.isArray(it.slocs) ? it.slocs : [],
+      sloc_breakdown: it.sloc_breakdown || {},
+      site_name: it.site_name,
+      site: it.site
+    };
+  });
+
+  const transactions = (rpcData.transactions || []).map(t => {
+    if (t.sloc) slocSet.add(t.sloc);
+    if (t.category) catSet.add(t.category);
+    if (t.site_name) siteNameSet.add(t.site_name);
+    if (t.type) typeSet.add(t.type);
+    return {
+      date: t.date,
+      sloc: t.sloc,
+      mvt: t.mvt,
+      mvt_label: t.mvt_label,
+      site: t.site,
+      site_name: t.site_name,
+      category: t.category,
+      type: t.type,
+      qty: Number(t.qty || 0),
+      value: Number(t.value || 0),
+      count: Number(t.count || 0)
+    };
+  });
+
+  const viSort = (a, b) => a.localeCompare(b, "vi");
+  const slocMeta = {};
+  slocSet.forEach(s => {
+    slocMeta[s] = {
+      name: getSlocName(s) || `Kho ${s}`,
+      display: getSlocDisplayName(s),
+      group: getSlocGroup(s)
+    };
+  });
+
+  return {
+    success: true,
+    isSummary: true,
+    rpcUsed: true,
+    totalTransactions: Number(rpcData.totalTransactions || 0),
+    meta: {
+      site: rpcData.first_site || "K500",
+      site_name: rpcData.first_site_name || "MB A Kitchen Hòa Bình",
+      period_from: effectiveFrom,
+      period_to: effectiveTo,
+      max_date: dMax,
+      d_kho: dKho,
+      d_huy: dHuy,
+      default_from: defaultFrom,
+      default_to: defaultTo,
+      loaded_from: reqFrom || defaultFrom,
+      loaded_to: reqTo || defaultTo,
+      days_in_period: daysInPeriod,
+      generated_at: new Date().toISOString()
+    },
+    by_sloc: Array.from(slocSet).sort().map(s => ({
+      sloc: s,
+      name: getSlocName(s) || `Kho ${s}`,
+      display: getSlocDisplayName(s),
+      group: getSlocGroup(s)
+    })),
+    by_category: Array.from(catSet).sort(viSort).map(c => ({ category: c })),
+    types: Array.from(typeSet).sort(viSort),
+    sites: Array.from(siteNameSet).sort(viSort).map(s => ({ name: s })),
+    items,
+    transactions,
+    sloc_meta: slocMeta
+  };
+}
+
 export async function getWarehouseSummary(filtersParam) {
+  let filters = {};
+  if (typeof filtersParam === "string") {
+    try { filters = JSON.parse(filtersParam); } catch {}
+  } else if (typeof filtersParam === "object" && filtersParam !== null) {
+    filters = filtersParam;
+  }
+
   const keyStr = typeof filtersParam === "string" ? filtersParam : JSON.stringify(filtersParam || {});
   return withCache(`getWarehouseSummary:${keyStr}`, 180000, async () => {
+    // Ưu tiên dùng SQL RPC tổng hợp trực tiếp trong PostgreSQL (Mức 2) nếu đã được cài trên Supabase
+    try {
+      const rpcRes = await tryGetWarehouseSummaryViaRpc(filters);
+      if (rpcRes) return rpcRes;
+    } catch (e) {
+      console.warn("get_warehouse_summary_rpc fallback:", e?.message || e);
+    }
+
     const full = await getWarehouseDashboardData(filtersParam);
     // Summarize transactions to date/sloc/mvt/site
     const aggTx = new Map();
