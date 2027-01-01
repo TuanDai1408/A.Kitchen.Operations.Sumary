@@ -13274,10 +13274,10 @@ function loadKeHoach(opts){
       }
       try {
         KH_RAW = res;
-        kh_syncPeriodFilter();
-        KH = kh_applyGranular(KH_RAW, PF.gran);
         buildKehoachFilters();
         KH_INIT = true;
+        kh_syncPeriodFilter();
+        KH = kh_applyGranular(KH_RAW, PF.gran);
         drawKehoach();
       } catch (e) {
         console.error('Lỗi render tab kế hoạch:', e);
@@ -13341,8 +13341,26 @@ function buildKehoachFilters(){
     var years = kh_yearsOf(KH_RAW);
     if (!years.length) years = [String(new Date().getFullYear())];
     var curY = String(PF.year);
-    // Mặc định năm hiện tại; nếu dữ liệu không có năm đó thì lấy năm mới nhất.
-    if (years.indexOf(curY) < 0) { curY = years[years.length - 1]; PF.year = +curY; }
+
+    // Tìm các năm thực sự đã có số liệu thực tế (hasActual)
+    var actualYearSet = {};
+    var siteTong = (KH_RAW && KH_RAW.siteTong) || KEHOACH_SITE_TONG;
+    ((KH_RAW && KH_RAW.periods) || []).forEach(function(p){
+      var y = String(p.key || '').substring(0, 4);
+      if (!/^\d{4}$/.test(y)) return;
+      var sTong = p.bySite && p.bySite[siteTong];
+      if (sTong && sTong.hasActual) actualYearSet[y] = true;
+    });
+    var actualYears = Object.keys(actualYearSet).sort();
+
+    // Nếu người dùng chưa tự chọn năm và năm hiện tại chưa có số thực tế -> ưu tiên năm mới nhất có số thực tế
+    if (!PF._userPickedYear && actualYears.length && !actualYearSet[curY]) {
+      curY = actualYears[actualYears.length - 1];
+      PF.year = +curY;
+    } else if (years.indexOf(curY) < 0) {
+      curY = actualYears.length ? actualYears[actualYears.length - 1] : years[years.length - 1];
+      PF.year = +curY;
+    }
     ySel.innerHTML = years.map(function(y){
       return '<option value="'+esc(y)+'"'+(y === curY ? ' selected' : '')+'>'+esc(y)+'</option>';
     }).join('');
@@ -15096,6 +15114,7 @@ function bindKehoachFilters(){
 
   var selYear = document.getElementById('pfYear');
   if (selYear) selYear.addEventListener('change', function(){
+    PF._userPickedYear = true;
     PF.year = +this.value;
     reload(false);   // KH được bucket lại từ KH_RAW -> số năm cũ bị bỏ hẳn
   });
