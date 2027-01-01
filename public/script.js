@@ -12761,9 +12761,10 @@ function kh_ach(m, actual, plan){
 // function kh_selSites(){ return PF.site ? [PF.site] : (KH ? KH.sites : []); }
 
 function kh_realSites(){
-  if (!KH || !KH.sites) return [];
+  var src = (KH && KH.sites) ? KH : KH_RAW;
+  if (!src || !src.sites) return [];
   // Chỉ site thật — loại site tổng hợp
-  return KH.sites.filter(function(s){
+  return src.sites.filter(function(s){
     return String(s).toLowerCase().indexOf('toàn hệ thống') < 0 &&
            String(s).toLowerCase().indexOf('tong hop') < 0;
   });
